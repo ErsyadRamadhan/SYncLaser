@@ -19,7 +19,7 @@
 
 namespace laserbridge::studio {
 
-// Pro VJ / Laser Control Studio Palette (zero gradients, zero AI-slop glow)
+// SYncLaser — Calm Modern Creative SaaS Palette (Warm Obsidian + Optical Coral Signature Accent)
 namespace theme {
 
 inline D2D1_COLOR_F hex(uint32_t rgb, float alpha = 1.0f) {
@@ -29,47 +29,56 @@ inline D2D1_COLOR_F hex(uint32_t rgb, float alpha = 1.0f) {
     return D2D1::ColorF(r, g, b, alpha);
 }
 
-// Surfaces
-constexpr uint32_t kBgRoot       = 0x0F1115; // Main window & stage root
-constexpr uint32_t kBgCanvasWell = 0x090B0E; // Laser projection viewport well
-constexpr uint32_t kBgPanel      = 0x161920; // Inspector & top/bottom bars
-constexpr uint32_t kBgControl    = 0x1D222B; // Control well, tracks, buttons
-constexpr uint32_t kBgHover      = 0x252C38; // Hover elevation
-constexpr uint32_t kBgActive     = 0x2D3645; // Pressed / selected tab fill
+// Surfaces (Warm Obsidian — 60%)
+constexpr uint32_t kBgRoot       = 0x0C0D10; // Stage backdrop
+constexpr uint32_t kBgCanvasWell = 0x07080A; // 16:9 projection well
+constexpr uint32_t kBgPanel      = 0x121318; // Header, left rail, right inspector, bottom strip
+constexpr uint32_t kBgCard       = 0x171920; // Soft grouped cards & segmented wells
+constexpr uint32_t kBgControl    = 0x1E212B; // Buttons, inputs, inactive zone cells
+constexpr uint32_t kBgTrack      = 0x232732; // Slider & toggle tracks
+constexpr uint32_t kBgHover      = 0x262A36; // Hover elevation & active segmented pill
+constexpr uint32_t kBgActive     = 0x2E3342; // Pressed elevation
 
-// Separators & borders (crisp 1px)
-constexpr uint32_t kBorder       = 0x2A313D;
-constexpr uint32_t kBorderSubtle = 0x202631;
-constexpr uint32_t kBorderStrong = 0x3A4454;
+// Hairline Borders (drawn via white @ alpha, plus solid fallbacks)
+constexpr uint32_t kBorderSubtle = 0xFFFFFF; // use alpha 0.06f
+constexpr uint32_t kBorder       = 0xFFFFFF; // use alpha 0.09f
+constexpr uint32_t kBorderStrong = 0xFFFFFF; // use alpha 0.16f
+constexpr float    kAlphaSubtle  = 0.06f;
+constexpr float    kAlphaBorder  = 0.09f;
+constexpr float    kAlphaStrong  = 0.16f;
 
-// Typography
-constexpr uint32_t kTextPrimary   = 0xE8ECF2;
-constexpr uint32_t kTextSecondary = 0x9AA4B2;
-constexpr uint32_t kTextMuted     = 0x647082;
+// Typography (30%)
+constexpr uint32_t kTextPrimary   = 0xF2F3F5;
+constexpr uint32_t kTextSecondary = 0x9CA3AF;
+constexpr uint32_t kTextMuted     = 0x646B78;
 
-// Deliberate Functional Accents
-constexpr uint32_t kAccent        = 0x0EA5E9; // Electric cyan-blue primary active
-constexpr uint32_t kAccentBright  = 0x22D3EE; // Blanking transit / active pin highlight
-constexpr uint32_t kAccentTint    = 0x122A3A; // Subtle active tab / toggle background
+// Signature Accent — Optical Coral (10%)
+constexpr uint32_t kAccent        = 0xFF6B4A;
+constexpr uint32_t kAccentHover   = 0xFF8164;
+constexpr uint32_t kAccentBright  = 0xFFA088;
+constexpr float    kAccentTintA   = 0.13f;
+constexpr float    kAccentBorderA = 0.38f;
 
-// Semantic Real-State Signals
-constexpr uint32_t kEmerald       = 0x10B981; // Connected / Live / OK
-constexpr uint32_t kEmeraldTint   = 0x0D2B22;
-constexpr uint32_t kAmber         = 0xF59E0B; // Warning / Armed Caution / Dwell / Hotspot
-constexpr uint32_t kAmberTint     = 0x33240B;
-constexpr uint32_t kCrimson       = 0xEF4444; // Blackout / Panic / Armed Hot / Error
-constexpr uint32_t kCrimsonDark   = 0xB91C1C;
-constexpr uint32_t kCrimsonTint   = 0x361418;
+// Restrained Semantic Signals (Real State Only)
+constexpr uint32_t kEmerald       = 0x22C55E; // Online / Live / OK
+constexpr uint32_t kAmber         = 0xF59E0B; // Armed / Dwell / Static Guard
+constexpr uint32_t kCrimson       = 0xEF4444; // Blackout / Error / Overload
+constexpr uint32_t kCrimsonSoft   = 0xFCA5A5;
 
 // Layout Metrics (in DIPs)
-constexpr float kTopBarH          = 48.0f;
-constexpr float kLeftPanelW       = 292.0f;
-constexpr float kRightPanelW      = 304.0f;
-constexpr float kBottomBarH       = 34.0f;
-constexpr float kBottomDrawerH    = 176.0f;
-constexpr float kCanvasToolbarH   = 36.0f;
-constexpr float kRadiusSm         = 4.0f;
-constexpr float kRadiusMd         = 6.0f;
+constexpr float kTopBarH          = 52.0f;
+constexpr float kLeftRailW        = 204.0f;
+constexpr float kRightPanelW      = 320.0f;
+constexpr float kBottomBarH       = 32.0f;
+constexpr float kBottomDrawerH    = 180.0f;
+constexpr float kCanvasToolbarH   = 44.0f;
+
+// Concentric Corner Radii
+constexpr float kRadiusCard       = 10.0f;
+constexpr float kRadiusMd         = 8.0f;
+constexpr float kRadiusSm         = 6.0f;
+constexpr float kRadiusInner      = 5.0f;
+constexpr float kRadiusPill       = 14.0f;
 
 // HSV (h in [0,360), s,v in [0,1]) to RGB8
 inline void hsvToRgb8(float h_deg, float s, float v, uint8_t& r, uint8_t& g, uint8_t& b) {
@@ -109,15 +118,17 @@ inline float rgb8ToHueDeg(uint8_t r8, uint8_t g8, uint8_t b8) {
 } // namespace theme
 
 struct StudioFonts {
-    IDWriteTextFormat* ui_regular   = nullptr; // Segoe UI 12
-    IDWriteTextFormat* ui_small     = nullptr; // Segoe UI 11
-    IDWriteTextFormat* ui_semibold  = nullptr; // Segoe UI 11.5 SemiBold
-    IDWriteTextFormat* ui_brand     = nullptr; // Segoe UI 13 Bold
-    IDWriteTextFormat* mono         = nullptr; // Consolas 11
-    IDWriteTextFormat* mono_small   = nullptr; // Consolas 10.5
-    IDWriteTextFormat* ui_center    = nullptr; // Segoe UI 11.5 centered
-    IDWriteTextFormat* ui_center_sm = nullptr; // Segoe UI 10.5 centered
-    IDWriteTextFormat* mono_right   = nullptr; // Consolas 11 right-aligned
+    IDWriteTextFormat* ui_regular   = nullptr; // Segoe UI 12.5 Regular
+    IDWriteTextFormat* ui_small     = nullptr; // Segoe UI 11.5 Regular
+    IDWriteTextFormat* ui_semibold  = nullptr; // Segoe UI 12.0 SemiBold (labels / tabs / active items)
+    IDWriteTextFormat* ui_card      = nullptr; // Segoe UI 13.0 SemiBold (card headings)
+    IDWriteTextFormat* ui_brand     = nullptr; // Segoe UI 14.5 SemiBold (SYncLaser wordmark)
+    IDWriteTextFormat* ui_center    = nullptr; // Segoe UI 12.0 SemiBold centered
+    IDWriteTextFormat* ui_center_sm = nullptr; // Segoe UI 11.0 SemiBold centered
+    IDWriteTextFormat* ui_right_sm  = nullptr; // Segoe UI 11.0 Regular right-aligned
+    IDWriteTextFormat* mono         = nullptr; // Consolas 11.0 Regular (numeric values / status)
+    IDWriteTextFormat* mono_small   = nullptr; // Consolas 10.5 Regular (logs / coords)
+    IDWriteTextFormat* mono_right   = nullptr; // Consolas 11.0 Regular right-aligned
 
     bool create(IDWriteFactory* dw) {
         release();
@@ -135,14 +146,16 @@ struct StudioFonts {
         };
 
         bool ok = true;
-        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    12.0f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_regular);
-        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_small);
-        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.5f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_semibold);
-        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_BOLD,      13.0f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_brand);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    12.5f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_regular);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    11.5f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_small);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_semibold);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_card);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.5f, DWRITE_TEXT_ALIGNMENT_LEADING,  &ui_brand);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0f, DWRITE_TEXT_ALIGNMENT_CENTER,   &ui_center);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0f, DWRITE_TEXT_ALIGNMENT_CENTER,   &ui_center_sm);
+        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, DWRITE_TEXT_ALIGNMENT_TRAILING, &ui_right_sm);
         ok &= mk(L"Consolas", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, DWRITE_TEXT_ALIGNMENT_LEADING,  &mono);
         ok &= mk(L"Consolas", DWRITE_FONT_WEIGHT_NORMAL,    10.5f, DWRITE_TEXT_ALIGNMENT_LEADING,  &mono_small);
-        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.5f, DWRITE_TEXT_ALIGNMENT_CENTER,   &ui_center);
-        ok &= mk(L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5f, DWRITE_TEXT_ALIGNMENT_CENTER,   &ui_center_sm);
         ok &= mk(L"Consolas", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, DWRITE_TEXT_ALIGNMENT_TRAILING, &mono_right);
         return ok;
     }
@@ -152,11 +165,13 @@ struct StudioFonts {
         rel(ui_regular);
         rel(ui_small);
         rel(ui_semibold);
+        rel(ui_card);
         rel(ui_brand);
-        rel(mono);
-        rel(mono_small);
         rel(ui_center);
         rel(ui_center_sm);
+        rel(ui_right_sm);
+        rel(mono);
+        rel(mono_small);
         rel(mono_right);
     }
 };

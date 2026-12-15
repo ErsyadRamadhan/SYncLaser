@@ -1,6 +1,7 @@
 #pragma once
 
 #include "studio_theme.hpp"
+#include "../common/laser_types.hpp"
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <string>
@@ -57,12 +58,10 @@ struct UiInputState {
     bool ctrl_down = false;
     float wheel_delta = 0.0f;
 
-    // Active drag ID (0 = none)
     uint32_t active_id = 0;
     float drag_start_x = 0.0f;
     float drag_start_val = 0.0f;
 
-    // Hover tooltip set during draw/layout pass
     std::string tooltip_text;
     float tooltip_x = 0.0f;
     float tooltip_y = 0.0f;
@@ -83,7 +82,6 @@ struct UiInputState {
     }
 };
 
-// Lightweight FNV-1a ID hash for immediate-mode widgets
 inline uint32_t uiHash(const char* s, uint32_t seed = 2166136261u) {
     uint32_t h = seed;
     while (s && *s) {
@@ -155,75 +153,275 @@ public:
         }
     }
 
-    // Section Header with crisp bottom hairline (no decorative colored stripes)
-    void sectionHeader(float x, float& y, float w, const char* title) {
-        y += 6.0f;
-        RectF r{x, y, w, 20.0f};
-        drawText(title, r, fonts->ui_semibold, theme::kTextSecondary);
-        drawLine(x, y + 20.5f, x + w, y + 20.5f, theme::kBorderSubtle, 1.0f);
+    // -------------------------------------------------------------------------
+    // Signature SYncLaser Prism Brand Mark (22x22 DIPs, native Direct2D)
+    // Chamfered diamond prism pierced by one diagonal Optical Coral beam + core
+    // -------------------------------------------------------------------------
+    void drawBrandMark(float x, float y, float size = 22.0f) {
+        const float cx = x + size * 0.5f;
+        const float cy = y + size * 0.5f;
+        const float r  = size * 0.43f;
+        const float c  = 2.2f; // subtle chamfer at vertices
+
+        // Piercing diagonal Optical Coral laser beam (bottom-left to top-right)
+        drawLine(x + 1.5f, y + size - 3.0f, x + size - 1.5f, y + 3.0f, theme::kAccent, 1.85f, 0.98f);
+
+        // Chamfered prism diamond outline (8-vertex crisp closed loop)
+        D2D1_POINT_2F pts[8] = {
+            D2D1::Point2F(cx - c, cy - r),
+            D2D1::Point2F(cx + c, cy - r),
+            D2D1::Point2F(cx + r, cy - c),
+            D2D1::Point2F(cx + r, cy + c),
+            D2D1::Point2F(cx + c, cy + r),
+            D2D1::Point2F(cx - c, cy + r),
+            D2D1::Point2F(cx - r, cy + c),
+            D2D1::Point2F(cx - r, cy - c)
+        };
+        setColor(theme::kTextPrimary, 0.95f);
+        for (int i = 0; i < 8; ++i) {
+            rt->DrawLine(pts[i], pts[(i + 1) % 8], brush, 1.45f);
+        }
+
+        // Bright refraction core dot at exact prism center
+        setColor(theme::kAccentBright, 1.0f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.5f, 2.5f), brush);
+    }
+
+    // -------------------------------------------------------------------------
+    // Custom 16x16 Direct2D Geometric Mode Icons (1.5px stroke, ultra-clean)
+    // -------------------------------------------------------------------------
+    void drawModeIcon(OperationalMode mode, float x, float y, uint32_t col, float alpha = 1.0f) {
+        setColor(col, alpha);
+        const float cx = x + 8.0f;
+        const float cy = y + 8.0f;
+
+        switch (mode) {
+            case OperationalMode::Grid: {
+                // 2x2 rounded squares
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + 2, y + 2, x + 7, y + 7), 1.2f, 1.2f), brush, 1.4f);
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + 9, y + 2, x + 14, y + 7), 1.2f, 1.2f), brush, 1.4f);
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + 2, y + 9, x + 7, y + 14), 1.2f, 1.2f), brush, 1.4f);
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x + 9, y + 9, x + 14, y + 14), 1.2f, 1.2f), brush, 1.4f);
+                break;
+            }
+            case OperationalMode::TraceClip: {
+                // Clean contour loop (rotated diamond + vertex dots)
+                D2D1_POINT_2F p[4] = {
+                    D2D1::Point2F(cx, y + 2.0f),
+                    D2D1::Point2F(x + 14.0f, cy),
+                    D2D1::Point2F(cx, y + 14.0f),
+                    D2D1::Point2F(x + 2.0f, cy)
+                };
+                for (int i = 0; i < 4; ++i) rt->DrawLine(p[i], p[(i + 1) % 4], brush, 1.45f);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 1.6f, 1.6f), brush);
+                break;
+            }
+            case OperationalMode::BeamRunners: {
+                // Parallel velocity dashes with lead dots
+                rt->DrawLine(D2D1::Point2F(x + 2, y + 4.5f), D2D1::Point2F(x + 10.5f, y + 4.5f), brush, 1.5f);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + 13.5f, y + 4.5f), 1.4f, 1.4f), brush);
+                rt->DrawLine(D2D1::Point2F(x + 5.5f, y + 8.5f), D2D1::Point2F(x + 14, y + 8.5f), brush, 1.5f);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + 2.5f, y + 8.5f), 1.4f, 1.4f), brush);
+                rt->DrawLine(D2D1::Point2F(x + 2, y + 12.5f), D2D1::Point2F(x + 9.5f, y + 12.5f), brush, 1.5f);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + 12.5f, y + 12.5f), 1.4f, 1.4f), brush);
+                break;
+            }
+            case OperationalMode::Sweep: {
+                // Angled sweep bar + trailing motion lines
+                rt->DrawLine(D2D1::Point2F(x + 3.0f, y + 13.0f), D2D1::Point2F(x + 13.0f, y + 3.0f), brush, 1.8f);
+                setColor(col, alpha * 0.55f);
+                rt->DrawLine(D2D1::Point2F(x + 2.0f, y + 8.5f), D2D1::Point2F(x + 8.5f, y + 2.0f), brush, 1.2f);
+                rt->DrawLine(D2D1::Point2F(x + 7.5f, y + 14.0f), D2D1::Point2F(x + 14.0f, y + 7.5f), brush, 1.2f);
+                break;
+            }
+            case OperationalMode::TraceBars: {
+                // 3 crisp vertical bars
+                rt->DrawLine(D2D1::Point2F(x + 4.0f, y + 2.5f), D2D1::Point2F(x + 4.0f, y + 13.5f), brush, 1.8f);
+                rt->DrawLine(D2D1::Point2F(x + 8.0f, y + 2.5f), D2D1::Point2F(x + 8.0f, y + 13.5f), brush, 1.8f);
+                rt->DrawLine(D2D1::Point2F(x + 12.0f, y + 2.5f), D2D1::Point2F(x + 12.0f, y + 13.5f), brush, 1.8f);
+                break;
+            }
+            case OperationalMode::Spotlight: {
+                // Concentric aperture circle
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 5.8f, 5.8f), brush, 1.45f);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.1f, 2.1f), brush);
+                break;
+            }
+            case OperationalMode::LaserCannon: {
+                // Radial burst rays + impact core
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 2.0f, 2.0f), brush);
+                for (int i = 0; i < 6; ++i) {
+                    float a = i * 1.0471975f;
+                    rt->DrawLine(
+                        D2D1::Point2F(cx + std::cos(a) * 3.5f, cy + std::sin(a) * 3.5f),
+                        D2D1::Point2F(cx + std::cos(a) * 6.4f, cy + std::sin(a) * 6.4f),
+                        brush, 1.35f);
+                }
+                break;
+            }
+            case OperationalMode::TraceReveal: {
+                // Progressive zig-zag / pen path + active tip dot
+                rt->DrawLine(D2D1::Point2F(x + 2.5f, y + 12.0f), D2D1::Point2F(x + 6.5f, y + 4.5f), brush, 1.45f);
+                rt->DrawLine(D2D1::Point2F(x + 6.5f, y + 4.5f), D2D1::Point2F(x + 10.0f, y + 11.0f), brush, 1.45f);
+                rt->DrawLine(D2D1::Point2F(x + 10.0f, y + 11.0f), D2D1::Point2F(x + 13.2f, y + 5.0f), brush, 1.45f);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + 13.2f, y + 5.0f), 1.9f, 1.9f), brush);
+                break;
+            }
+        }
+    }
+
+    // Soft SaaS Card surface container
+    void drawCardBox(const RectF& r) {
+        fillRound(r, theme::kRadiusCard, theme::kBgCard);
+        drawRound(r, theme::kRadiusCard, theme::kBorderSubtle, 1.0f, theme::kAlphaSubtle);
+    }
+
+    // Card title row (Title Case, calm typography, zero ALL-CAPS)
+    void cardTitle(float x, float& y, float w, const char* title, const char* right_meta = nullptr) {
+        drawText(title, RectF{x, y, w * 0.72f, 20.0f}, fonts->ui_card, theme::kTextPrimary);
+        if (right_meta && right_meta[0]) {
+            drawText(right_meta, RectF{x + w * 0.45f, y, w * 0.55f, 20.0f}, fonts->ui_right_sm, theme::kTextMuted);
+        }
         y += 26.0f;
     }
 
-    // Flat action button
-    enum class ButtonStyle { Default, Primary, Active, Danger, DangerSubtle, Warning, Subtle };
+    // Collapsible Disclosure Header (returns true when toggled)
+    bool collapsibleHeader(float x, float& y, float w, const char* title, bool& expanded, const char* summary = nullptr) {
+        RectF r{x, y, w, 28.0f};
+        bool hov = isHovered(r);
+        bool toggled = false;
+        if (hov && input->mouse_pressed && input->active_id == 0) {
+            expanded = !expanded;
+            toggled = true;
+        }
+        if (hov) {
+            fillRound(r, theme::kRadiusSm, theme::kBgHover, 0.55f);
+        }
+        std::string lbl = std::string(expanded ? "\xE2\x96\xBE  " : "\xE2\x96\xB8  ") + title;
+        drawText(lbl, RectF{x + 4.0f, y, w * 0.70f, 28.0f}, fonts->ui_semibold,
+                 hov ? theme::kTextPrimary : theme::kTextSecondary);
+        if (summary && summary[0]) {
+            drawText(summary, RectF{x + w * 0.50f, y, w * 0.50f - 6.0f, 28.0f}, fonts->ui_right_sm, theme::kTextMuted);
+        }
+        y += 30.0f;
+        return toggled;
+    }
+
+    // Refined SaaS Button
+    enum class ButtonStyle { Default, Primary, Active, Danger, DangerSubtle, Warning, Subtle, Ghost };
 
     bool button(const RectF& r, const std::string& label, ButtonStyle style = ButtonStyle::Default,
-                const char* tooltip = nullptr, bool small_font = false) {
+                const char* tooltip = nullptr, bool small_font = false, float radius = theme::kRadiusSm) {
         const bool hov = isHovered(r);
         const bool clicked = hov && input->mouse_pressed && input->active_id == 0;
         setTooltipIfHovered(r, tooltip);
 
         uint32_t bg = theme::kBgControl;
+        float bg_a = 1.0f;
         uint32_t border = theme::kBorder;
+        float border_a = theme::kAlphaBorder;
         uint32_t fg = theme::kTextPrimary;
 
         switch (style) {
             case ButtonStyle::Default:
                 bg = hov ? theme::kBgHover : theme::kBgControl;
-                border = hov ? theme::kBorderStrong : theme::kBorder;
+                border = theme::kBorder;
+                border_a = hov ? theme::kAlphaStrong : theme::kAlphaBorder;
                 fg = theme::kTextPrimary;
                 break;
             case ButtonStyle::Primary:
-                bg = hov ? 0x17B2F4 : theme::kAccent;
+                bg = hov ? theme::kAccentHover : theme::kAccent;
                 border = theme::kAccentBright;
-                fg = 0x061018;
+                border_a = 0.45f;
+                fg = 0xFFFFFF;
                 break;
             case ButtonStyle::Active:
-                bg = hov ? 0x16384E : theme::kAccentTint;
+                bg = theme::kAccent;
+                bg_a = hov ? 0.20f : theme::kAccentTintA;
                 border = theme::kAccent;
+                border_a = theme::kAccentBorderA;
                 fg = theme::kAccentBright;
                 break;
             case ButtonStyle::Danger:
                 bg = hov ? 0xF85959 : theme::kCrimson;
-                border = 0xFCA5A5;
+                border = theme::kCrimsonSoft;
+                border_a = 0.45f;
                 fg = 0xFFFFFF;
                 break;
             case ButtonStyle::DangerSubtle:
-                bg = hov ? 0x4C1A20 : theme::kCrimsonTint;
+                bg = theme::kCrimson;
+                bg_a = hov ? 0.22f : 0.14f;
                 border = theme::kCrimson;
-                fg = 0xFCA5A5;
+                border_a = 0.36f;
+                fg = theme::kCrimsonSoft;
                 break;
             case ButtonStyle::Warning:
-                bg = hov ? 0x47320E : theme::kAmberTint;
+                bg = theme::kAmber;
+                bg_a = hov ? 0.22f : 0.14f;
                 border = theme::kAmber;
+                border_a = 0.38f;
                 fg = theme::kAmber;
                 break;
             case ButtonStyle::Subtle:
-                bg = hov ? theme::kBgControl : theme::kBgPanel;
-                border = hov ? theme::kBorder : theme::kBorderSubtle;
+                bg = hov ? theme::kBgControl : theme::kBgCard;
+                border = theme::kBorder;
+                border_a = hov ? theme::kAlphaBorder : theme::kAlphaSubtle;
+                fg = hov ? theme::kTextPrimary : theme::kTextSecondary;
+                break;
+            case ButtonStyle::Ghost:
+                bg = theme::kBgHover;
+                bg_a = hov ? 0.85f : 0.0f;
+                border_a = 0.0f;
                 fg = hov ? theme::kTextPrimary : theme::kTextSecondary;
                 break;
         }
 
-        fillRound(r, theme::kRadiusSm, bg);
-        drawRound(r, theme::kRadiusSm, border, 1.0f);
+        if (bg_a > 0.001f) fillRound(r, radius, bg, bg_a);
+        if (border_a > 0.001f) drawRound(r, radius, border, 1.0f, border_a);
         drawText(label, r, small_font ? fonts->ui_center_sm : fonts->ui_center, fg);
         return clicked;
     }
 
-    // Compact toggle switch row
+    // Pill Status / Safety Button with leading 6px semantic dot
+    bool pillDotButton(const RectF& r, const std::string& label, uint32_t dot_col,
+                       ButtonStyle style, const char* tooltip = nullptr) {
+        const bool hov = isHovered(r);
+        const bool clicked = hov && input->mouse_pressed && input->active_id == 0;
+        setTooltipIfHovered(r, tooltip);
+
+        uint32_t bg = theme::kBgCard;
+        float bg_a = 1.0f;
+        uint32_t border = theme::kBorder;
+        float border_a = theme::kAlphaBorder;
+        uint32_t fg = theme::kTextPrimary;
+
+        if (style == ButtonStyle::Warning) {
+            bg = theme::kAmber; bg_a = hov ? 0.22f : 0.14f;
+            border = theme::kAmber; border_a = 0.40f; fg = theme::kAmber;
+        } else if (style == ButtonStyle::Danger) {
+            bg = hov ? 0xF85959 : theme::kCrimson; bg_a = 1.0f;
+            border = theme::kCrimsonSoft; border_a = 0.45f; fg = 0xFFFFFF;
+        } else if (style == ButtonStyle::DangerSubtle) {
+            bg = theme::kCrimson; bg_a = hov ? 0.22f : 0.13f;
+            border = theme::kCrimson; border_a = 0.36f; fg = theme::kCrimsonSoft;
+        } else {
+            bg = hov ? theme::kBgHover : theme::kBgCard;
+            border_a = hov ? theme::kAlphaStrong : theme::kAlphaBorder;
+            fg = hov ? theme::kTextPrimary : theme::kTextSecondary;
+        }
+
+        fillRound(r, theme::kRadiusPill, bg, bg_a);
+        drawRound(r, theme::kRadiusPill, border, 1.0f, border_a);
+
+        setColor(dot_col, 1.0f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.x + 13.0f, r.y + r.h * 0.5f), 3.0f, 3.0f), brush);
+        drawText(label, RectF{r.x + 22.0f, r.y, r.w - 28.0f, r.h}, fonts->ui_semibold, fg);
+        return clicked;
+    }
+
+    // Modern Pill Switch Toggle (36x20px, 14px circular knob)
     bool toggleRow(float x, float& y, float w, const char* label, bool& value, const char* tooltip = nullptr) {
-        RectF row{x, y, w, 24.0f};
+        RectF row{x, y, w, 26.0f};
         bool hov = isHovered(row);
         setTooltipIfHovered(row, tooltip);
 
@@ -233,29 +431,30 @@ public:
             changed = true;
         }
 
-        drawText(label, RectF{x, y, w - 42.0f, 24.0f}, fonts->ui_regular,
+        drawText(label, RectF{x, y, w - 44.0f, 26.0f}, fonts->ui_regular,
                  hov ? theme::kTextPrimary : theme::kTextSecondary);
 
-        RectF track{x + w - 34.0f, y + 4.0f, 34.0f, 16.0f};
-        fillRound(track, 8.0f, value ? theme::kAccent : theme::kBgControl);
-        drawRound(track, 8.0f, value ? theme::kAccentBright : theme::kBorder, 1.0f);
+        RectF track{x + w - 36.0f, y + 3.0f, 36.0f, 20.0f};
+        fillRound(track, 10.0f, value ? theme::kAccent : theme::kBgTrack);
+        drawRound(track, 10.0f, value ? theme::kAccentBright : theme::kBorder, 1.0f, value ? 0.35f : theme::kAlphaSubtle);
 
-        float knob_x = value ? (track.right() - 14.0f) : (track.x + 2.0f);
-        fillRound(RectF{knob_x, track.y + 2.0f, 12.0f, 12.0f}, 6.0f,
-                  value ? 0xFFFFFF : theme::kTextSecondary);
+        float cx = value ? (track.right() - 10.0f) : (track.x + 10.0f);
+        setColor(0xFFFFFF, value ? 1.0f : 0.85f);
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, track.y + 10.0f), 7.0f, 7.0f), brush);
 
-        y += 26.0f;
+        y += 30.0f;
         return changed;
     }
 
-    // Precision horizontal dark slider: drag, shift-fine, double-click reset, hover tooltip
+    // Calm SaaS Slider: 4px rounded track, Optical Coral fill, 12px circular thumb + soft halo on hover/drag
     bool sliderFloat(float x, float& y, float w, const char* label, float& value,
                      float min_v, float max_v, float def_v, const char* fmt_str,
                      const char* tooltip = nullptr, uint32_t id_salt = 0) {
         const uint32_t id = uiHash(label, 2166136261u ^ id_salt);
-        RectF row{x, y, w, 34.0f};
-        RectF track{x, y + 19.0f, w, 10.0f};
-        bool hov = isHovered(row);
+        RectF row{x, y, w, 38.0f};
+        RectF hit{x - 4.0f, y + 14.0f, w + 8.0f, 22.0f};
+        bool hov = isHovered(row) || isHovered(hit);
+        bool active = (input->active_id == id);
         setTooltipIfHovered(row, tooltip);
 
         bool changed = false;
@@ -267,10 +466,11 @@ public:
             input->active_id = 0;
         } else if (hov && input->mouse_pressed && input->active_id == 0) {
             input->active_id = id;
+            active = true;
             input->drag_start_x = input->mouse_x;
             input->drag_start_val = value;
             if (!input->shift_down) {
-                float norm = std::clamp((input->mouse_x - track.x) / std::max(1.0f, track.w), 0.0f, 1.0f);
+                float norm = std::clamp((input->mouse_x - x) / std::max(1.0f, w), 0.0f, 1.0f);
                 float nv = min_v + norm * (max_v - min_v);
                 if (std::fabs(nv - value) > 1e-6f) {
                     value = nv;
@@ -282,10 +482,10 @@ public:
         if (input->active_id == id && input->mouse_down) {
             float nv = value;
             if (input->shift_down) {
-                float dx = (input->mouse_x - input->drag_start_x) / std::max(1.0f, track.w);
+                float dx = (input->mouse_x - input->drag_start_x) / std::max(1.0f, w);
                 nv = std::clamp(input->drag_start_val + dx * (max_v - min_v) * 0.2f, min_v, max_v);
             } else {
-                float norm = std::clamp((input->mouse_x - track.x) / std::max(1.0f, track.w), 0.0f, 1.0f);
+                float norm = std::clamp((input->mouse_x - x) / std::max(1.0f, w), 0.0f, 1.0f);
                 nv = min_v + norm * (max_v - min_v);
             }
             if (std::fabs(nv - value) > 1e-6f) {
@@ -297,30 +497,39 @@ public:
         value = std::clamp(value, min_v, max_v);
         float frac = (max_v > min_v) ? ((value - min_v) / (max_v - min_v)) : 0.0f;
 
-        // Top row: label left, tabular value right
-        drawText(label, RectF{x, y, w * 0.65f, 16.0f}, fonts->ui_small,
-                 (hov || input->active_id == id) ? theme::kTextPrimary : theme::kTextSecondary);
+        // Top row: Title Case label left, tabular Consolas value right
+        drawText(label, RectF{x, y, w * 0.68f, 18.0f}, fonts->ui_small,
+                 (hov || active) ? theme::kTextPrimary : theme::kTextSecondary);
 
         char val_buf[64];
         std::snprintf(val_buf, sizeof(val_buf), fmt_str, value);
-        drawText(val_buf, RectF{x + w * 0.55f, y, w * 0.45f, 16.0f}, fonts->mono_right,
-                 (input->active_id == id) ? theme::kAccentBright : theme::kTextPrimary);
+        drawText(val_buf, RectF{x + w * 0.56f, y, w * 0.44f, 18.0f}, fonts->mono_right,
+                 active ? theme::kAccentBright : theme::kTextPrimary);
 
-        // Track
-        fillRound(track, 3.0f, theme::kBgControl);
-        drawRound(track, 3.0f, (hov || input->active_id == id) ? theme::kBorderStrong : theme::kBorder, 1.0f);
+        // 4px refined track
+        const float ty = y + 25.0f;
+        RectF track{x, ty - 2.0f, w, 4.0f};
+        fillRound(track, 2.0f, theme::kBgTrack);
 
-        float fill_w = std::max(0.0f, frac * (track.w - 2.0f));
+        float fill_w = std::max(0.0f, frac * w);
         if (fill_w > 1.0f) {
-            fillRound(RectF{track.x + 1.0f, track.y + 1.0f, fill_w, track.h - 2.0f}, 2.0f,
-                      (input->active_id == id) ? theme::kAccentBright : theme::kAccent);
+            fillRound(RectF{x, ty - 2.0f, fill_w, 4.0f}, 2.0f, active ? theme::kAccentHover : theme::kAccent);
         }
 
-        // Subtle thumb indicator
-        float thumb_x = track.x + std::clamp(frac * track.w, 3.0f, track.w - 3.0f);
-        fillRound(RectF{thumb_x - 2.0f, track.y - 1.0f, 4.0f, track.h + 2.0f}, 2.0f, theme::kTextPrimary);
+        // Crisp 12px circular thumb + subtle Coral halo on hover/drag
+        float thumb_x = x + std::clamp(frac * w, 6.0f, std::max(6.0f, w - 6.0f));
+        D2D1_POINT_2F tc = D2D1::Point2F(thumb_x, ty);
+        if (hov || active) {
+            setColor(theme::kAccent, active ? 0.24f : 0.16f);
+            rt->FillEllipse(D2D1::Ellipse(tc, 10.5f, 10.5f), brush);
+        }
+        float tr = (hov || active) ? 6.5f : 5.8f;
+        setColor(theme::kTextPrimary, 1.0f);
+        rt->FillEllipse(D2D1::Ellipse(tc, tr, tr), brush);
+        setColor(theme::kBgRoot, 0.95f);
+        rt->DrawEllipse(D2D1::Ellipse(tc, tr, tr), brush, 1.4f);
 
-        y += 37.0f;
+        y += 40.0f;
         return changed;
     }
 
@@ -340,46 +549,69 @@ public:
         return ch;
     }
 
-    // Segmented horizontal selector (2..5 options)
-    bool segmentedRow(float x, float& y, float w, const char* label, int& selected,
-                      const std::vector<const char*>& options, const char* tooltip = nullptr) {
-        if (label && label[0]) {
-            drawText(label, RectF{x, y, w, 16.0f}, fonts->ui_small, theme::kTextSecondary);
-            y += 18.0f;
-        }
-        bool changed = false;
+    // Unified SaaS Segmented Control (well + nested elevated pill for active item)
+    bool segmentedControl(const RectF& r, int& selected, const std::vector<const char*>& options,
+                          bool dark_well = false, const char* tooltip = nullptr) {
         const int n = static_cast<int>(options.size());
         if (n <= 0) return false;
-        const float gap = 2.0f;
-        const float bw = (w - gap * (n - 1)) / static_cast<float>(n);
+
+        fillRound(r, theme::kRadiusMd, dark_well ? theme::kBgPanel : theme::kBgCard);
+        drawRound(r, theme::kRadiusMd, theme::kBorderSubtle, 1.0f, theme::kAlphaSubtle);
+        setTooltipIfHovered(r, tooltip);
+
+        const float pad = 3.0f;
+        const float inner_w = r.w - pad * 2.0f;
+        const float inner_h = r.h - pad * 2.0f;
+        const float seg_w = inner_w / static_cast<float>(n);
+        bool changed = false;
 
         for (int i = 0; i < n; ++i) {
-            RectF br{x + i * (bw + gap), y, bw, 23.0f};
+            RectF sr{r.x + pad + i * seg_w, r.y + pad, seg_w, inner_h};
             bool active = (selected == i);
-            if (button(br, options[i], active ? ButtonStyle::Active : ButtonStyle::Default, tooltip, true)) {
-                if (selected != i) {
-                    selected = i;
-                    changed = true;
-                }
+            bool hov = isHovered(sr);
+
+            if (hov && input->mouse_pressed && input->active_id == 0 && !active) {
+                selected = i;
+                changed = true;
+                active = true;
             }
+
+            if (active) {
+                fillRound(sr, theme::kRadiusInner, theme::kBgHover);
+                drawRound(sr, theme::kRadiusInner, theme::kBorder, 1.0f, 0.11f);
+            } else if (hov) {
+                fillRound(sr, theme::kRadiusInner, theme::kBgControl, 0.55f);
+            }
+
+            drawText(options[i], sr, fonts->ui_center_sm,
+                     active ? theme::kTextPrimary : (hov ? theme::kTextPrimary : theme::kTextSecondary));
         }
-        y += 28.0f;
         return changed;
     }
 
-    // Compact Hue strip picker (0..360 deg -> RGB8)
+    bool segmentedRow(float x, float& y, float w, const char* label, int& selected,
+                      const std::vector<const char*>& options, bool dark_well = true, const char* tooltip = nullptr) {
+        if (label && label[0]) {
+            drawText(label, RectF{x, y, w, 18.0f}, fonts->ui_small, theme::kTextSecondary);
+            y += 20.0f;
+        }
+        bool ch = segmentedControl(RectF{x, y, w, 30.0f}, selected, options, dark_well, tooltip);
+        y += 36.0f;
+        return ch;
+    }
+
+    // Refined Hue Strip Picker (rounded bar + circular white indicator)
     bool hueStripRow(float x, float& y, float w, const char* label, uint8_t rgb[3], uint32_t id_salt = 0) {
         const uint32_t id = uiHash(label, 0x55AA1234u ^ id_salt);
         float hue = theme::rgb8ToHueDeg(rgb[0], rgb[1], rgb[2]);
 
-        drawText(label, RectF{x, y, w - 38.0f, 16.0f}, fonts->ui_small, theme::kTextSecondary);
-        // Live swatch
-        RectF sw{x + w - 30.0f, y + 2.0f, 30.0f, 12.0f};
+        drawText(label, RectF{x, y, w - 38.0f, 18.0f}, fonts->ui_small, theme::kTextSecondary);
+        RectF sw{x + w - 26.0f, y + 2.0f, 26.0f, 14.0f};
         setColorF(D2D1::ColorF(rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f, 1.0f));
-        rt->FillRoundedRectangle(sw.rounded(2.0f), brush);
-        drawRound(sw, 2.0f, theme::kBorderStrong, 1.0f);
+        rt->FillRoundedRectangle(sw.rounded(7.0f), brush);
+        drawRound(sw, 7.0f, theme::kBorderStrong, 1.0f, theme::kAlphaStrong);
 
-        RectF strip{x, y + 19.0f, w, 12.0f};
+        RectF strip{x, y + 22.0f, w, 10.0f};
         const int segs = 36;
         const float seg_w = strip.w / static_cast<float>(segs);
         for (int i = 0; i < segs; ++i) {
@@ -388,9 +620,9 @@ public:
             setColorF(D2D1::ColorF(r8 / 255.0f, g8 / 255.0f, b8 / 255.0f, 1.0f));
             rt->FillRectangle(D2D1::RectF(strip.x + i * seg_w, strip.y, strip.x + (i + 1) * seg_w + 0.5f, strip.bottom()), brush);
         }
-        drawRect(strip, theme::kBorder, 1.0f);
+        drawRound(strip, 4.0f, theme::kBorder, 1.0f, theme::kAlphaBorder);
 
-        bool hov = isHovered(strip);
+        bool hov = isHovered(RectF{strip.x - 4.0f, strip.y - 4.0f, strip.w + 8.0f, strip.h + 8.0f});
         bool changed = false;
         if (hov && input->mouse_pressed && input->active_id == 0) {
             input->active_id = id;
@@ -402,27 +634,30 @@ public:
             changed = true;
         }
 
-        float marker_x = strip.x + (hue / 360.0f) * strip.w;
-        fillRect(RectF{marker_x - 2.0f, strip.y - 2.0f, 4.0f, strip.h + 4.0f}, 0xFFFFFF);
-        drawRect(RectF{marker_x - 2.0f, strip.y - 2.0f, 4.0f, strip.h + 4.0f}, 0x000000, 1.0f);
+        float marker_x = strip.x + std::clamp((hue / 360.0f) * strip.w, 5.0f, std::max(5.0f, strip.w - 5.0f));
+        D2D1_POINT_2F mc = D2D1::Point2F(marker_x, strip.y + strip.h * 0.5f);
+        setColor(0xFFFFFF, 1.0f);
+        rt->FillEllipse(D2D1::Ellipse(mc, 6.2f, 6.2f), brush);
+        setColor(theme::kBgRoot, 0.95f);
+        rt->DrawEllipse(D2D1::Ellipse(mc, 6.2f, 6.2f), brush, 1.4f);
 
-        y += 37.0f;
+        y += 40.0f;
         return changed;
     }
 
-    // Draw tooltip overlay on top of everything
+    // Calm floating tooltip overlay
     void drawTooltip(float win_w, float win_h) {
         if (!input || input->tooltip_text.empty()) return;
-        float tw = std::min(300.0f, std::max(90.0f, static_cast<float>(input->tooltip_text.size()) * 6.4f + 18.0f));
-        float th = 24.0f;
+        float tw = std::min(320.0f, std::max(90.0f, static_cast<float>(input->tooltip_text.size()) * 6.5f + 22.0f));
+        float th = 26.0f;
         float tx = std::clamp(input->tooltip_x + 12.0f, 8.0f, win_w - tw - 8.0f);
         float ty = input->tooltip_y + 18.0f;
         if (ty + th > win_h - 8.0f) ty = input->tooltip_y - th - 8.0f;
 
         RectF r{tx, ty, tw, th};
-        fillRound(r, 4.0f, 0x10131A, 0.96f);
-        drawRound(r, 4.0f, theme::kBorderStrong, 1.0f);
-        drawText(input->tooltip_text, RectF{r.x + 8.0f, r.y, r.w - 16.0f, r.h}, fonts->ui_small, theme::kTextPrimary);
+        fillRound(r, 6.0f, 0x1A1D26, 0.97f);
+        drawRound(r, 6.0f, theme::kBorderStrong, 1.0f, theme::kAlphaStrong);
+        drawText(input->tooltip_text, RectF{r.x + 10.0f, r.y, r.w - 20.0f, r.h}, fonts->ui_small, theme::kTextPrimary);
     }
 };
 
@@ -466,7 +701,7 @@ inline bool showSaveFileDialog(HWND owner, const wchar_t* title, const wchar_t* 
     return false;
 }
 
-// Clean native dark Win32 text-input popup dialog for Preset New / Rename / Duplicate
+// Dark Warm-Obsidian Win32 text-input popup dialog for Preset New / Rename / Duplicate
 struct TextPromptState {
     std::wstring title;
     std::wstring label;
@@ -490,8 +725,8 @@ inline LRESULT CALLBACK textPromptWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             BOOL dark = TRUE;
             DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
 
-            st->bg_brush = CreateSolidBrush(RGB(22, 25, 32));
-            st->edit_brush = CreateSolidBrush(RGB(29, 34, 43));
+            st->bg_brush = CreateSolidBrush(RGB(18, 19, 24));
+            st->edit_brush = CreateSolidBrush(RGB(23, 25, 32));
             st->font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                    CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
@@ -520,14 +755,14 @@ inline LRESULT CALLBACK textPromptWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
         case WM_CTLCOLORSTATIC: {
             HDC hdc = reinterpret_cast<HDC>(wp);
-            SetTextColor(hdc, RGB(210, 218, 228));
-            SetBkColor(hdc, RGB(22, 25, 32));
+            SetTextColor(hdc, RGB(212, 216, 224));
+            SetBkColor(hdc, RGB(18, 19, 24));
             return reinterpret_cast<LRESULT>(st ? st->bg_brush : GetStockObject(BLACK_BRUSH));
         }
         case WM_CTLCOLOREDIT: {
             HDC hdc = reinterpret_cast<HDC>(wp);
-            SetTextColor(hdc, RGB(236, 240, 246));
-            SetBkColor(hdc, RGB(29, 34, 43));
+            SetTextColor(hdc, RGB(242, 243, 245));
+            SetBkColor(hdc, RGB(23, 25, 32));
             return reinterpret_cast<LRESULT>(st ? st->edit_brush : GetStockObject(BLACK_BRUSH));
         }
         case WM_ERASEBKGND: {
@@ -580,7 +815,7 @@ inline LRESULT CALLBACK textPromptWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 inline bool showTextInputModal(HWND owner, const std::string& title, const std::string& label,
                                const std::string& initial, std::string& out_value) {
     static bool registered = false;
-    const wchar_t* cls_name = L"LaserBridgeTextPromptCls";
+    const wchar_t* cls_name = L"SYncLaserTextPromptCls";
     HINSTANCE hinst = GetModuleHandleW(nullptr);
     if (!registered) {
         WNDCLASSEXW wc{};
