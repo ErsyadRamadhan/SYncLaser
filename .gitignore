@@ -1,0 +1,54 @@
+# Build outputs & compiler caches
+build/
+.zig-cache/
+zig-out/
+out/
+
+# Local bundled toolchains & scratch directories
+tools/
+scratch/
+
+# Compiled binaries, libraries, debug symbols & object files
+*.exe
+*.dll
+*.lib
+*.a
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.so
+*.dylib
+*.old
+
+# Proprietary third-party SDK binaries & reference docs (obtain from local Pangolin BEYOND installation)
+BEYONDIO.dll
+beyond_sdk_doc.html
+vendor/glew/glew32s.lib
+vendor/glew/libLIBCMT.a
+vendor/glew/libOLDNAMES.a
+
+# Legacy one-off local probe scripts
+enum_windows.py
+test_beyondio_send.py
+
+# Runtime logs, diagnostics & temp files
+run_log.txt
+*.log
+*.tmp
+*.bak
+
+# Local user preferences / runtime state
+app_preferences.json
+laserbridge_prefs.json
+
+# IDE / OS metadata
+.vs/
+.vscode/.ropeproject
+.idea/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+.DS_Store
