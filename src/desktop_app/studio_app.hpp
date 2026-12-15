@@ -184,10 +184,13 @@ public:
         int wh = std::max(kMinWindowH, prefs_.window_h);
 
         hwnd_ = CreateWindowExW(
-            0, L"LaserBridgeStudioMainWnd", L"SYncLaser \x2014 Studio",
+            0, L"LaserBridgeStudioMainWnd", L"SYncLaser Studio",
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             wx, wy, ww, wh, nullptr, nullptr, hinst_, this);
         if (!hwnd_) return false;
+
+        QueryPerformanceFrequency(&qpc_freq_);
+        QueryPerformanceCounter(&qpc_prev_);
 
         BOOL dark = TRUE;
         if (FAILED(DwmSetWindowAttribute(hwnd_, 20, &dark, sizeof(dark)))) {
@@ -377,15 +380,29 @@ private:
         backend_.updateConfig(config_, sync_resolume);
     }
 
+    void showToast(const std::string& msg, uint32_t dot_col = theme::kAccent) {
+        toast_text_ = msg;
+        toast_dot_col_ = dot_col;
+        toast_age_sec_ = 0.0f;
+        toast_active_ = true;
+    }
+
+    void triggerReconnectBeyond() {
+        backend_.requestReconnectBeyond();
+        showToast("Reconnecting BEYOND...", theme::kAccent);
+    }
+
     void toggleArm() {
         config_.arm_laser = !config_.arm_laser;
         if (config_.arm_laser) {
             config_.blackout = false;
             Logger::instance().warn("safety", "Laser output armed by operator.");
             backend_.queueControlCommand(ControlCommandType::ARM);
+            showToast("Laser armed", theme::kAmber);
         } else {
             Logger::instance().info("safety", "Laser output returned to standby.");
             backend_.queueControlCommand(ControlCommandType::DISARM);
+            showToast("Laser standby", theme::kTextSecondary);
         }
         pushConfigToBackend(true);
     }
@@ -396,9 +413,11 @@ private:
             config_.arm_laser = false;
             Logger::instance().warn("safety", "Blackout engaged (output disarmed and blanked).");
             backend_.queueControlCommand(ControlCommandType::BLACKOUT_ON);
+            showToast("Blackout active", theme::kCrimson);
         } else {
             Logger::instance().info("safety", "Blackout cleared (remains in Standby).");
             backend_.queueControlCommand(ControlCommandType::BLACKOUT_OFF);
+            showToast("Blackout cleared", theme::kEmerald);
         }
         pushConfigToBackend(true);
     }
@@ -411,6 +430,7 @@ private:
         xf.corner_pin[3][0] = -1.0f; xf.corner_pin[3][1] =  1.0f;
         pushConfigToBackend(true);
         Logger::instance().info("mapping", "Corner warp reset to identity.");
+        showToast("Warp reset", theme::kAccent);
     }
 
     void handleKeyDown(WPARAM vk) {
@@ -473,8 +493,10 @@ private:
         std::string err;
         if (preset_mgr_.createOrSavePreset(active_preset_name_, config_, &err)) {
             Logger::instance().info("presets", "Saved preset '" + active_preset_name_ + "'.");
+            showToast("Preset saved", theme::kEmerald);
         } else {
             Logger::instance().error("presets", err);
+            showToast("Save failed", theme::kCrimson);
         }
     }
 
@@ -602,7 +624,15 @@ private:
         const PreviewImageSnapshot video_snap = backend_.getVideoPreview();
         const PreviewImageSnapshot mask_snap = backend_.getMaskPreview();
 
-        input_.beginFrame();
+        // High-precision frame dt for smooth zero-allocation GPU animations
+        float dt = 0.016f;
+        if (qpc_freq_.QuadPart > 0) {
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            dt = static_cast<float>(now.QuadPart - qpc_prev_.QuadPart) / static_cast<float>(qpc_freq_.QuadPart);
+            qpc_prev_ = now;
+        }
+        input_.beginFrame(dt);
 
         UiContext ui;
         ui.rt = rt_;
@@ -661,7 +691,10 @@ private:
             drawPresetMenuOverlay(ui);
         }
 
-        // 7. Tooltip
+        // 7. Non-intrusive Floating Micro-Toast (bottom-center above status strip, zero layout shift)
+        drawMicroToast(ui, center_rect, dt);
+
+        // 8. Hover-intent Tooltip
         ui.drawTooltip(W, H);
 
         HRESULT hr = rt_->EndDraw();
@@ -744,32 +777,38 @@ private:
         ui.drawLine(rx, r.y + 15.0f, rx, r.bottom() - 15.0f, theme::kBorder, 1.0f, theme::kAlphaBorder);
         rx -= 16.0f;
 
-        auto drawStatusPill = [&](const char* label, bool online, float pw, const std::string& tip) {
+        auto drawStatusPill = [&](const char* label, bool online, float pw, const std::string& tip, bool clickable = false) -> bool {
             rx -= pw;
             RectF pr{rx, pill_y, pw, pill_h};
-            ui.fillRound(pr, theme::kRadiusPill, online ? theme::kEmerald : theme::kBgCard, online ? 0.12f : 1.0f);
-            ui.drawRound(pr, theme::kRadiusPill, online ? theme::kEmerald : theme::kBorderSubtle,
-                         1.0f, online ? 0.30f : theme::kAlphaSubtle);
+            bool hov = clickable && ui.isHovered(pr);
+            bool clicked = hov && input_.mouse_pressed && input_.active_id == 0;
+            ui.fillRound(pr, theme::kRadiusPill, online ? theme::kEmerald : (hov ? theme::kBgHover : theme::kBgCard),
+                         online ? (hov ? 0.18f : 0.12f) : 1.0f);
+            ui.drawRound(pr, theme::kRadiusPill, online ? theme::kEmerald : theme::kBorder,
+                         1.0f, online ? 0.30f : (hov ? theme::kAlphaStrong : theme::kAlphaSubtle));
             ui.setColor(online ? theme::kEmerald : theme::kTextMuted, 1.0f);
             ui.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pr.x + 12.0f, pr.y + pr.h * 0.5f), 3.0f, 3.0f), ui.brush);
             ui.drawText(label, RectF{pr.x + 21.0f, pr.y, pr.w - 26.0f, pr.h},
-                        fonts_.ui_small, online ? theme::kTextPrimary : theme::kTextSecondary);
+                        fonts_.ui_small, (online || hov) ? theme::kTextPrimary : theme::kTextSecondary);
             ui.setTooltipIfHovered(pr, tip.c_str());
             rx -= 8.0f;
+            return clicked;
         };
 
         std::string byd_tip = tele.beyond_connected
             ? (std::string("BEYOND connected · ") + tele.beyond_version + " · " +
                std::to_string(tele.beyond_zone_count) + " zones, " +
-               std::to_string(tele.beyond_projector_count) + " projectors")
-            : "BEYOND offline (open BEYOND.exe or switch to Output tab to reconnect)";
-        drawStatusPill("BEYOND", tele.beyond_connected, 86.0f, byd_tip);
+               std::to_string(tele.beyond_projector_count) + " projectors (click to reconnect)")
+            : "BEYOND offline · Click to reconnect BEYOND IPC";
+        if (drawStatusPill("BEYOND", tele.beyond_connected, 86.0f, byd_tip, true)) {
+            triggerReconnectBeyond();
+        }
 
         std::string res_tip = tele.resolume_connected
             ? ("Resolume live stream · " + backend_.getResolumePeerText() + " · " +
                std::to_string(tele.resolume_source_w) + "x" + std::to_string(tele.resolume_source_h))
             : "Resolume offline (listening on UDP:" + std::to_string(backend_.getUdpPort()) + ")";
-        drawStatusPill("Resolume", tele.resolume_connected, 94.0f, res_tip);
+        drawStatusPill("Resolume", tele.resolume_connected, 94.0f, res_tip, false);
     }
 
     // -------------------------------------------------------------------------
@@ -789,11 +828,12 @@ private:
             return;
         }
 
-        // Subtle outer backdrop border for floating depth
+        // Subtle outer backdrop border + top specular edge for floating depth
         RectF shadow{preset_menu_rect_.x - 1.0f, preset_menu_rect_.y - 1.0f, mw + 2.0f, mh + 2.0f};
         ui.fillRound(shadow, theme::kRadiusCard + 1.0f, 0x050608, 0.72f);
         ui.fillRound(preset_menu_rect_, theme::kRadiusCard, theme::kBgCard, 0.98f);
         ui.drawRound(preset_menu_rect_, theme::kRadiusCard, theme::kBorderStrong, 1.0f, theme::kAlphaStrong);
+        ui.drawTopSpecular(preset_menu_rect_, theme::kRadiusCard);
 
         float x = preset_menu_rect_.x + 10.0f;
         float y = preset_menu_rect_.y + 10.0f;
@@ -883,15 +923,16 @@ private:
             }
 
             if (active) {
-                ui.fillRound(row, theme::kRadiusMd, theme::kAccent, theme::kAccentTintA);
-                // Left 2.5px Optical Coral pill indicator
-                ui.fillRound(RectF{row.x + 2.0f, row.y + 9.0f, 2.5f, 16.0f}, 1.25f, theme::kAccent);
+                // Machined neutral pill with top specular edge + Optical Coral icon (no colored left stripe)
+                ui.fillRound(row, theme::kRadiusMd, theme::kBgControl);
+                ui.drawRound(row, theme::kRadiusMd, theme::kBorder, 1.0f, 0.10f);
+                ui.drawTopSpecular(row, theme::kRadiusMd);
             } else if (hov) {
                 ui.fillRound(row, theme::kRadiusMd, theme::kBgCard, 0.90f);
             }
 
-            uint32_t icon_col = active ? theme::kAccentBright : (hov ? theme::kTextPrimary : theme::kTextSecondary);
-            ui.drawModeIcon(kModes[i], row.x + 12.0f, row.y + 9.0f, icon_col, active ? 1.0f : 0.88f);
+            uint32_t icon_col = active ? theme::kAccent : (hov ? theme::kTextPrimary : theme::kTextSecondary);
+            ui.drawModeIcon(kModes[i], row.x + 12.0f, row.y + 9.0f, icon_col, active ? 1.0f : 0.90f);
 
             ui.drawText(modeShortLabel(kModes[i]), RectF{row.x + 36.0f, row.y, row.w - 60.0f, row.h},
                         active ? fonts_.ui_semibold : fonts_.ui_regular,
@@ -900,7 +941,7 @@ private:
             char hk[4];
             std::snprintf(hk, sizeof(hk), "%d", i + 1);
             ui.drawText(hk, RectF{row.right() - 24.0f, row.y, 16.0f, row.h},
-                        fonts_.mono_small, active ? theme::kAccentBright : theme::kTextMuted, active ? 0.9f : 0.6f);
+                        fonts_.mono_small, theme::kTextMuted, active ? 0.95f : 0.80f);
 
             y += 37.0f;
         }
@@ -929,7 +970,7 @@ private:
         }
         sy += 34.0f;
 
-        // Compact 3x2 Pattern Pill Grid
+        // Compact 3x2 Pattern Pill Grid (calm NeutralActive for selected pattern)
         const char* pats[6] = {"Logo", "Rings", "Star", "Bars", "Calib", "Off"};
         int cur_pat = static_cast<int>(backend_.getTestPattern());
         float pw = (sw - 8.0f) / 3.0f;
@@ -937,21 +978,23 @@ private:
             int col = i % 3;
             int row_i = i / 3;
             RectF pr{sx + col * (pw + 4.0f), sy + row_i * 27.0f, pw, 23.0f};
-            if (ui.button(pr, pats[i], (cur_pat == i) ? UiContext::ButtonStyle::Active : UiContext::ButtonStyle::Default,
+            if (ui.button(pr, pats[i], (cur_pat == i) ? UiContext::ButtonStyle::NeutralActive : UiContext::ButtonStyle::Default,
                           "Built-in procedural test pattern", true, 5.0f)) {
                 backend_.setTestPattern(static_cast<TestPatternType>(i));
             }
         }
         sy += 58.0f;
 
-        // Quiet 1-line metadata readout (UDP port in tooltip)
-        char meta[80];
-        std::snprintf(meta, sizeof(meta), "%ux%u \xC2\xB7 %.0ffps \xC2\xB7 %.0fbpm",
-                      tele.resolume_source_w, tele.resolume_source_h, tele.input_fps, tele.resolume_bpm);
-        RectF meta_r{sx, sy, sw, 18.0f};
-        ui.drawText(meta, meta_r, fonts_.mono_small, theme::kTextMuted);
+        // Split Source metadata cleanly left/right so it NEVER clips even at 1920x1080
+        char meta_l[48], meta_r[32];
+        std::snprintf(meta_l, sizeof(meta_l), "%ux%u \xC2\xB7 %.0f fps",
+                      tele.resolume_source_w, tele.resolume_source_h, tele.input_fps);
+        std::snprintf(meta_r, sizeof(meta_r), "%.0f bpm", tele.resolume_bpm);
+        RectF meta_row{sx, sy, sw, 18.0f};
+        ui.drawText(meta_l, RectF{sx, sy, sw * 0.68f, 18.0f}, fonts_.mono_small, theme::kTextMuted);
+        ui.drawText(meta_r, RectF{sx + sw * 0.55f, sy, sw * 0.45f, 18.0f}, fonts_.mono_sm_r, theme::kTextMuted);
         std::string port_tip = "Listening on UDP port " + std::to_string(backend_.getUdpPort());
-        ui.setTooltipIfHovered(meta_r, port_tip.c_str());
+        ui.setTooltipIfHovered(meta_row, port_tip.c_str());
     }
 
     // -------------------------------------------------------------------------
@@ -962,12 +1005,12 @@ private:
         ui.drawLine(panel.x + 0.5f, panel.y, panel.x + 0.5f, panel.bottom(),
                     theme::kBorderSubtle, 1.0f, theme::kAlphaSubtle);
 
-        // Sticky Top Segmented Tab Control: Controls | Mapping | Output
+        // Sticky Top Segmented Tab Control: Controls | Mapping | Output (with damped sliding pill)
         const float pad = 14.0f;
         const float tab_y = panel.y + 12.0f;
         int cur_tab = static_cast<int>(active_tab_);
         if (ui.segmentedControl(RectF{panel.x + pad, tab_y, panel.w - pad * 2.0f, 32.0f},
-                                cur_tab, {"Controls", "Mapping", "Output"}, false)) {
+                                cur_tab, {"Controls", "Mapping", "Output"}, false, nullptr, &tab_pill_x_)) {
             active_tab_ = static_cast<InspectorTab>(cur_tab);
         }
 
@@ -1364,7 +1407,7 @@ private:
 
                 if (ui.button(RectF{ix, iy, iw, 28.0f}, "Reconnect BEYOND", UiContext::ButtonStyle::Default,
                               "Retry BEYONDIO.dll handshake and zone discovery", true)) {
-                    backend_.requestReconnectBeyond();
+                    triggerReconnectBeyond();
                 }
                 iy += 34.0f;
             });
@@ -1465,28 +1508,49 @@ private:
         const float y = strip.y;
         const float h = strip.h;
 
-        // Calm single tabular line: 58 fps · 0.2 ms · 1,504 / 2,000 pts · Scan 75%
+        // Calm segmented tabular telemetry: monochrome fps/ms/pts + semantic Scan % + monochrome CPU %
         float lat = tele.resolume_connected ? tele.transport_latency_ms : tele.processing_latency_ms;
-        char core_line[160];
-        std::snprintf(core_line, sizeof(core_line),
-                      "%.0f fps  \xC2\xB7  %.1f ms  \xC2\xB7  %s / %s pts  \xC2\xB7  Scan %.0f%%  \xC2\xB7  CPU %.1f%%",
+        char part_a[96];
+        std::snprintf(part_a, sizeof(part_a), "%.0f fps  \xC2\xB7  %.1f ms  \xC2\xB7  %s / %s pts  \xC2\xB7",
                       tele.processing_fps, lat,
                       formatWithCommas(tele.point_count).c_str(),
-                      formatWithCommas(tele.max_points).c_str(),
-                      tele.scanner_load_pct, tele.cpu_usage_pct);
+                      formatWithCommas(tele.max_points).c_str());
+        ui.drawText(part_a, RectF{x, y, 258.0f, h}, fonts_.mono, theme::kTextSecondary);
 
-        uint32_t metric_col = (tele.scanner_load_pct > 185.0f) ? theme::kAmber : theme::kTextSecondary;
-        ui.drawText(core_line, RectF{x, y, 420.0f, h}, fonts_.mono, metric_col);
+        char part_scan[32];
+        std::snprintf(part_scan, sizeof(part_scan), "Scan %.0f%%", tele.scanner_load_pct);
+        uint32_t scan_col = (tele.scanner_load_pct > 120.0f) ? theme::kCrimson
+                          : (tele.scanner_load_pct > 95.0f ? theme::kAmber : theme::kTextSecondary);
+        ui.drawText(part_scan, RectF{x + 258.0f, y, 66.0f, h}, fonts_.mono, scan_col);
 
-        // Quiet plain error notice ONLY when present (no robotic "ERR:" prefix)
-        if (tele.last_error[0] != '\0') {
-            float ex = x + 436.0f;
-            float max_ew = strip.right() - 110.0f - ex;
-            if (max_ew > 60.0f) {
-                ui.setColor(theme::kCrimson, 0.9f);
-                ui.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ex + 4.0f, y + h * 0.5f), 3.0f, 3.0f), ui.brush);
-                ui.drawText(tele.last_error, RectF{ex + 13.0f, y, max_ew - 13.0f, h},
-                            fonts_.ui_small, theme::kTextMuted);
+        char part_cpu[32];
+        std::snprintf(part_cpu, sizeof(part_cpu), "\xC2\xB7  CPU %.1f%%", tele.cpu_usage_pct);
+        ui.drawText(part_cpu, RectF{x + 328.0f, y, 86.0f, h}, fonts_.mono, theme::kTextSecondary);
+
+        // Actionable BEYOND recovery chip or plain error notice
+        const bool is_beyond_err = (!tele.beyond_connected) ||
+            (std::strstr(tele.last_error, "BEYOND") != nullptr);
+        if (tele.last_error[0] != '\0' || is_beyond_err) {
+            float ex = x + 422.0f;
+            float max_ew = strip.right() - 102.0f - ex;
+            if (max_ew > 90.0f) {
+                std::string err_lbl = is_beyond_err
+                    ? "BEYOND offline  \xC2\xB7  Click to reconnect"
+                    : std::string(tele.last_error);
+                float chip_w = std::min(max_ew, static_cast<float>(err_lbl.size()) * 6.4f + 26.0f);
+                RectF chip{ex, y + 4.0f, chip_w, h - 8.0f};
+                bool hov = is_beyond_err && ui.isHovered(chip);
+                if (hov) {
+                    ui.fillRound(chip, 10.0f, theme::kBgHover, 0.85f);
+                    ui.drawRound(chip, 10.0f, theme::kBorder, 1.0f, theme::kAlphaBorder);
+                }
+                if (hov && input_.mouse_pressed && input_.active_id == 0) {
+                    triggerReconnectBeyond();
+                }
+                ui.setColor(is_beyond_err ? theme::kAmber : theme::kCrimson, 0.92f);
+                ui.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(chip.x + 8.0f, y + h * 0.5f), 3.0f, 3.0f), ui.brush);
+                ui.drawText(err_lbl, RectF{chip.x + 17.0f, y, chip.w - 22.0f, h},
+                            fonts_.ui_small, hov ? theme::kTextPrimary : theme::kTextMuted);
             }
         }
 
@@ -1538,6 +1602,43 @@ private:
         }
     }
 
+    // Non-intrusive floating micro-toast (bottom-center above status strip, zero layout shift)
+    void drawMicroToast(UiContext& ui, const RectF& center_rect, float dt) {
+        if (!toast_active_) return;
+        toast_age_sec_ += dt;
+        constexpr float kFadeIn = 0.12f;
+        constexpr float kHold   = 1.80f;
+        constexpr float kFadeOut = 0.25f;
+        constexpr float kTotal  = kFadeIn + kHold + kFadeOut;
+
+        if (toast_age_sec_ >= kTotal) {
+            toast_active_ = false;
+            return;
+        }
+
+        float alpha = 1.0f;
+        if (toast_age_sec_ < kFadeIn) {
+            alpha = toast_age_sec_ / kFadeIn;
+        } else if (toast_age_sec_ > kFadeIn + kHold) {
+            alpha = 1.0f - ((toast_age_sec_ - kFadeIn - kHold) / kFadeOut);
+        }
+        alpha = std::clamp(alpha, 0.0f, 1.0f);
+
+        float tw = std::clamp(static_cast<float>(toast_text_.size()) * 7.0f + 42.0f, 120.0f, 280.0f);
+        float th = 30.0f;
+        float tx = center_rect.x + (center_rect.w - tw) * 0.5f;
+        float ty = center_rect.bottom() - th - 14.0f + (1.0f - alpha) * 6.0f;
+
+        RectF r{tx, ty, tw, th};
+        ui.fillRound(r, theme::kRadiusPill, 0x1A1D26, 0.96f * alpha);
+        ui.drawRound(r, theme::kRadiusPill, theme::kBorderStrong, 1.0f, theme::kAlphaStrong * alpha);
+        ui.drawTopSpecular(r, theme::kRadiusPill);
+
+        ui.setColor(toast_dot_col_, alpha);
+        ui.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.x + 15.0f, r.y + r.h * 0.5f), 3.2f, 3.2f), ui.brush);
+        ui.drawText(toast_text_, RectF{r.x + 25.0f, r.y, r.w - 34.0f, r.h}, fonts_.ui_semibold, theme::kTextPrimary, alpha);
+    }
+
     void drawScrollbar(UiContext& ui, const RectF& panel, float scroll, float content_h) {
         if (content_h <= panel.h) return;
         float track_h = panel.h - 14.0f;
@@ -1584,6 +1685,17 @@ private:
     RectF preset_menu_rect_{};
 
     bool log_drawer_open_ = false;
+
+    // Frame timing & GPU micro-interaction state
+    LARGE_INTEGER qpc_freq_{};
+    LARGE_INTEGER qpc_prev_{};
+    float tab_pill_x_ = 0.0f;
+
+    // Micro-toast overlay state
+    bool toast_active_ = false;
+    float toast_age_sec_ = 0.0f;
+    uint32_t toast_dot_col_ = theme::kAccent;
+    std::string toast_text_;
 };
 
 } // namespace laserbridge::studio

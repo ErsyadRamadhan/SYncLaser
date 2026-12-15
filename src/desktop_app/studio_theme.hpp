@@ -40,17 +40,19 @@ constexpr uint32_t kBgHover      = 0x262A36; // Hover elevation & active segment
 constexpr uint32_t kBgActive     = 0x2E3342; // Pressed elevation
 
 // Hairline Borders (drawn via white @ alpha, plus solid fallbacks)
-constexpr uint32_t kBorderSubtle = 0xFFFFFF; // use alpha 0.06f
-constexpr uint32_t kBorder       = 0xFFFFFF; // use alpha 0.09f
-constexpr uint32_t kBorderStrong = 0xFFFFFF; // use alpha 0.16f
-constexpr float    kAlphaSubtle  = 0.06f;
-constexpr float    kAlphaBorder  = 0.09f;
-constexpr float    kAlphaStrong  = 0.16f;
+constexpr uint32_t kBorderSubtle  = 0xFFFFFF; // use alpha 0.06f
+constexpr uint32_t kBorder        = 0xFFFFFF; // use alpha 0.09f
+constexpr uint32_t kBorderStrong  = 0xFFFFFF; // use alpha 0.16f
+constexpr uint32_t kHighlightTop  = 0xFFFFFF; // subtle 1px top specular edge
+constexpr float    kAlphaSubtle   = 0.06f;
+constexpr float    kAlphaBorder   = 0.09f;
+constexpr float    kAlphaStrong   = 0.16f;
+constexpr float    kAlphaTopEdge  = 0.05f;
 
-// Typography (30%)
+// Typography (30% — WCAG AA >= 4.5:1 verified on #121318 and #171920)
 constexpr uint32_t kTextPrimary   = 0xF2F3F5;
-constexpr uint32_t kTextSecondary = 0x9CA3AF;
-constexpr uint32_t kTextMuted     = 0x646B78;
+constexpr uint32_t kTextSecondary = 0xA8B0BE;
+constexpr uint32_t kTextMuted     = 0x858D9D;
 
 // Signature Accent — Optical Coral (10%)
 constexpr uint32_t kAccent        = 0xFF6B4A;
@@ -129,6 +131,7 @@ struct StudioFonts {
     IDWriteTextFormat* mono         = nullptr; // Consolas 11.0 Regular (numeric values / status)
     IDWriteTextFormat* mono_small   = nullptr; // Consolas 10.5 Regular (logs / coords)
     IDWriteTextFormat* mono_right   = nullptr; // Consolas 11.0 Regular right-aligned
+    IDWriteTextFormat* mono_sm_r    = nullptr; // Consolas 10.5 Regular right-aligned
 
     bool create(IDWriteFactory* dw) {
         release();
@@ -157,6 +160,7 @@ struct StudioFonts {
         ok &= mk(L"Consolas", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, DWRITE_TEXT_ALIGNMENT_LEADING,  &mono);
         ok &= mk(L"Consolas", DWRITE_FONT_WEIGHT_NORMAL,    10.5f, DWRITE_TEXT_ALIGNMENT_LEADING,  &mono_small);
         ok &= mk(L"Consolas", DWRITE_FONT_WEIGHT_NORMAL,    11.0f, DWRITE_TEXT_ALIGNMENT_TRAILING, &mono_right);
+        ok &= mk(L"Consolas", DWRITE_FONT_WEIGHT_NORMAL,    10.5f, DWRITE_TEXT_ALIGNMENT_TRAILING, &mono_sm_r);
         return ok;
     }
 
@@ -173,6 +177,7 @@ struct StudioFonts {
         rel(mono);
         rel(mono_small);
         rel(mono_right);
+        rel(mono_sm_r);
     }
 };
 

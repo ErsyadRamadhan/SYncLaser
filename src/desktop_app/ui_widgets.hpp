@@ -46,6 +46,11 @@ struct RectF {
     D2D1_ROUNDED_RECT rounded(float r) const { return D2D1::RoundedRect(d2d(), r, r); }
 };
 
+struct AnimSlot {
+    uint32_t id = 0;
+    float value = 0.0f;
+};
+
 struct UiInputState {
     float mouse_x = -1000.0f;
     float mouse_y = -1000.0f;
@@ -58,16 +63,73 @@ struct UiInputState {
     bool ctrl_down = false;
     float wheel_delta = 0.0f;
 
+    // Frame timing for zero-allocation damped GPU micro-interactions
+    float dt = 0.016f;
+    float damp_alpha = 0.25f;
+
     uint32_t active_id = 0;
     float drag_start_x = 0.0f;
     float drag_start_val = 0.0f;
 
+    // Fixed-size zero-allocation animation state table (toggles + slider hover halos)
+    static constexpr size_t kMaxAnimSlots = 48;
+    AnimSlot anim_slots[kMaxAnimSlots]{};
+    size_t anim_slot_count = 0;
+
+    // Hover-intent tooltip state (350ms initial delay, 0ms peer transfer, 250ms grace)
     std::string tooltip_text;
+    std::string prev_tooltip_text;
     float tooltip_x = 0.0f;
     float tooltip_y = 0.0f;
+    float tooltip_hover_sec = 0.0f;
+    float tooltip_grace_sec = 0.0f;
+    bool tooltip_visible = false;
 
-    void beginFrame() {
+    float dampSlot(uint32_t id, float target) {
+        for (size_t i = 0; i < anim_slot_count; ++i) {
+            if (anim_slots[i].id == id) {
+                anim_slots[i].value += (target - anim_slots[i].value) * damp_alpha;
+                if (std::fabs(target - anim_slots[i].value) < 0.002f) {
+                    anim_slots[i].value = target;
+                }
+                return anim_slots[i].value;
+            }
+        }
+        if (anim_slot_count < kMaxAnimSlots) {
+            anim_slots[anim_slot_count++] = AnimSlot{id, target};
+        }
+        return target;
+    }
+
+    void beginFrame(float frame_dt) {
+        dt = std::clamp(frame_dt, 0.001f, 0.05f);
+        damp_alpha = 1.0f - std::exp(-dt * 18.0f); // ~140ms smooth ease-out
         tooltip_text.clear();
+    }
+
+    void updateTooltipIntent() {
+        if (!tooltip_text.empty()) {
+            tooltip_grace_sec = 0.0f;
+            if (tooltip_visible) {
+                // Instant peer tooltip transfer
+                tooltip_hover_sec = 0.35f;
+            } else {
+                tooltip_hover_sec += dt;
+                if (tooltip_hover_sec >= 0.35f) {
+                    tooltip_visible = true;
+                }
+            }
+        } else {
+            tooltip_hover_sec = 0.0f;
+            if (tooltip_visible) {
+                tooltip_grace_sec += dt;
+                if (tooltip_grace_sec >= 0.25f) {
+                    tooltip_visible = false;
+                    tooltip_grace_sec = 0.0f;
+                }
+            }
+        }
+        prev_tooltip_text = tooltip_text;
     }
 
     void endFrame() {
@@ -131,6 +193,13 @@ public:
     void drawLine(float x0, float y0, float x1, float y1, uint32_t rgb, float stroke = 1.0f, float alpha = 1.0f) {
         setColor(rgb, alpha);
         rt->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), brush, stroke);
+    }
+
+    // Subtle 1px top specular highlight along elevated pills/cards/popovers
+    void drawTopSpecular(const RectF& r, float radius) {
+        float inset = std::min(radius, r.w * 0.25f);
+        drawLine(r.x + inset, r.y + 1.0f, r.right() - inset, r.y + 1.0f,
+                 theme::kHighlightTop, 1.0f, theme::kAlphaTopEdge);
     }
 
     void drawText(const std::string& text, const RectF& r, IDWriteTextFormat* fmt, uint32_t rgb, float alpha = 1.0f) {
@@ -307,8 +376,8 @@ public:
         return toggled;
     }
 
-    // Refined SaaS Button
-    enum class ButtonStyle { Default, Primary, Active, Danger, DangerSubtle, Warning, Subtle, Ghost };
+    // Refined SaaS Button (NeutralActive keeps secondary selections calm instead of competing with Coral)
+    enum class ButtonStyle { Default, Primary, Active, NeutralActive, Danger, DangerSubtle, Warning, Subtle, Ghost };
 
     bool button(const RectF& r, const std::string& label, ButtonStyle style = ButtonStyle::Default,
                 const char* tooltip = nullptr, bool small_font = false, float radius = theme::kRadiusSm) {
@@ -321,6 +390,7 @@ public:
         uint32_t border = theme::kBorder;
         float border_a = theme::kAlphaBorder;
         uint32_t fg = theme::kTextPrimary;
+        bool top_spec = false;
 
         switch (style) {
             case ButtonStyle::Default:
@@ -334,6 +404,7 @@ public:
                 border = theme::kAccentBright;
                 border_a = 0.45f;
                 fg = 0xFFFFFF;
+                top_spec = true;
                 break;
             case ButtonStyle::Active:
                 bg = theme::kAccent;
@@ -341,6 +412,13 @@ public:
                 border = theme::kAccent;
                 border_a = theme::kAccentBorderA;
                 fg = theme::kAccentBright;
+                break;
+            case ButtonStyle::NeutralActive:
+                bg = hov ? theme::kBgActive : theme::kBgHover;
+                border = theme::kBorder;
+                border_a = 0.14f;
+                fg = theme::kTextPrimary;
+                top_spec = true;
                 break;
             case ButtonStyle::Danger:
                 bg = hov ? 0xF85959 : theme::kCrimson;
@@ -378,7 +456,29 @@ public:
 
         if (bg_a > 0.001f) fillRound(r, radius, bg, bg_a);
         if (border_a > 0.001f) drawRound(r, radius, border, 1.0f, border_a);
+        if (top_spec) drawTopSpecular(r, radius);
         drawText(label, r, small_font ? fonts->ui_center_sm : fonts->ui_center, fg);
+        return clicked;
+    }
+
+    // Calm Neutral Canvas Overlay Toggle Pill (elevated dark surface + tiny 4px active dot, zero Coral competition)
+    bool overlayPill(const RectF& r, const std::string& label, bool active, const char* tooltip = nullptr) {
+        const bool hov = isHovered(r);
+        const bool clicked = hov && input->mouse_pressed && input->active_id == 0;
+        setTooltipIfHovered(r, tooltip);
+
+        if (active) {
+            fillRound(r, 7.0f, hov ? theme::kBgActive : theme::kBgHover);
+            drawRound(r, 7.0f, theme::kBorder, 1.0f, 0.14f);
+            drawTopSpecular(r, 7.0f);
+            setColor(theme::kTextPrimary, 0.92f);
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.x + 9.5f, r.y + r.h * 0.5f), 2.0f, 2.0f), brush);
+            drawText(label, RectF{r.x + 15.0f, r.y, r.w - 19.0f, r.h}, fonts->ui_center_sm, theme::kTextPrimary);
+        } else {
+            fillRound(r, 7.0f, hov ? theme::kBgControl : theme::kBgCard);
+            drawRound(r, 7.0f, theme::kBorder, 1.0f, hov ? theme::kAlphaBorder : theme::kAlphaSubtle);
+            drawText(label, r, fonts->ui_center_sm, hov ? theme::kTextPrimary : theme::kTextSecondary);
+        }
         return clicked;
     }
 
@@ -419,8 +519,9 @@ public:
         return clicked;
     }
 
-    // Modern Pill Switch Toggle (36x20px, 14px circular knob)
+    // Modern Pill Switch Toggle (36x20px, 14px circular knob with damped GPU slide + track lerp)
     bool toggleRow(float x, float& y, float w, const char* label, bool& value, const char* tooltip = nullptr) {
+        const uint32_t id = uiHash(label, 0x70661E01u);
         RectF row{x, y, w, 26.0f};
         bool hov = isHovered(row);
         setTooltipIfHovered(row, tooltip);
@@ -431,15 +532,26 @@ public:
             changed = true;
         }
 
+        const float t = input->dampSlot(id, value ? 1.0f : 0.0f);
+
         drawText(label, RectF{x, y, w - 44.0f, 26.0f}, fonts->ui_regular,
                  hov ? theme::kTextPrimary : theme::kTextSecondary);
 
         RectF track{x + w - 36.0f, y + 3.0f, 36.0f, 20.0f};
-        fillRound(track, 10.0f, value ? theme::kAccent : theme::kBgTrack);
-        drawRound(track, 10.0f, value ? theme::kAccentBright : theme::kBorder, 1.0f, value ? 0.35f : theme::kAlphaSubtle);
+        D2D1_COLOR_F c_off = theme::hex(theme::kBgTrack);
+        D2D1_COLOR_F c_on  = theme::hex(theme::kAccent);
+        D2D1_COLOR_F c_cur = D2D1::ColorF(
+            c_off.r + (c_on.r - c_off.r) * t,
+            c_off.g + (c_on.g - c_off.g) * t,
+            c_off.b + (c_on.b - c_off.b) * t,
+            1.0f);
+        setColorF(c_cur);
+        rt->FillRoundedRectangle(track.rounded(10.0f), brush);
+        drawRound(track, 10.0f, value ? theme::kAccentBright : theme::kBorder, 1.0f,
+                  theme::kAlphaSubtle + (0.35f - theme::kAlphaSubtle) * t);
 
-        float cx = value ? (track.right() - 10.0f) : (track.x + 10.0f);
-        setColor(0xFFFFFF, value ? 1.0f : 0.85f);
+        float cx = (track.x + 10.0f) + ((track.right() - 10.0f) - (track.x + 10.0f)) * t;
+        setColor(0xFFFFFF, 0.86f + 0.14f * t);
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, track.y + 10.0f), 7.0f, 7.0f), brush);
 
         y += 30.0f;
@@ -516,14 +628,15 @@ public:
             fillRound(RectF{x, ty - 2.0f, fill_w, 4.0f}, 2.0f, active ? theme::kAccentHover : theme::kAccent);
         }
 
-        // Crisp 12px circular thumb + subtle Coral halo on hover/drag
+        // Crisp 12px circular thumb + damped Coral halo on hover/drag
         float thumb_x = x + std::clamp(frac * w, 6.0f, std::max(6.0f, w - 6.0f));
         D2D1_POINT_2F tc = D2D1::Point2F(thumb_x, ty);
-        if (hov || active) {
-            setColor(theme::kAccent, active ? 0.24f : 0.16f);
-            rt->FillEllipse(D2D1::Ellipse(tc, 10.5f, 10.5f), brush);
+        const float halo_t = input->dampSlot(id ^ 0x9E3779B9u, active ? 1.0f : (hov ? 0.7f : 0.0f));
+        if (halo_t > 0.01f) {
+            setColor(theme::kAccent, 0.24f * halo_t);
+            rt->FillEllipse(D2D1::Ellipse(tc, 6.5f + 4.2f * halo_t, 6.5f + 4.2f * halo_t), brush);
         }
-        float tr = (hov || active) ? 6.5f : 5.8f;
+        float tr = 5.8f + 0.8f * halo_t;
         setColor(theme::kTextPrimary, 1.0f);
         rt->FillEllipse(D2D1::Ellipse(tc, tr, tr), brush);
         setColor(theme::kBgRoot, 0.95f);
@@ -549,9 +662,9 @@ public:
         return ch;
     }
 
-    // Unified SaaS Segmented Control (well + nested elevated pill for active item)
+    // Unified SaaS Segmented Control (well + nested elevated pill; optional damped sliding pill x)
     bool segmentedControl(const RectF& r, int& selected, const std::vector<const char*>& options,
-                          bool dark_well = false, const char* tooltip = nullptr) {
+                          bool dark_well = false, const char* tooltip = nullptr, float* anim_pill_x = nullptr) {
         const int n = static_cast<int>(options.size());
         if (n <= 0) return false;
 
@@ -565,6 +678,7 @@ public:
         const float seg_w = inner_w / static_cast<float>(n);
         bool changed = false;
 
+        // First pass: interaction & hover fill
         for (int i = 0; i < n; ++i) {
             RectF sr{r.x + pad + i * seg_w, r.y + pad, seg_w, inner_h};
             bool active = (selected == i);
@@ -573,16 +687,31 @@ public:
             if (hov && input->mouse_pressed && input->active_id == 0 && !active) {
                 selected = i;
                 changed = true;
-                active = true;
             }
-
-            if (active) {
-                fillRound(sr, theme::kRadiusInner, theme::kBgHover);
-                drawRound(sr, theme::kRadiusInner, theme::kBorder, 1.0f, 0.11f);
-            } else if (hov) {
+            if (!active && hov) {
                 fillRound(sr, theme::kRadiusInner, theme::kBgControl, 0.55f);
             }
+        }
 
+        // Draw active pill (damped horizontal slide when anim_pill_x is provided)
+        float target_px = r.x + pad + selected * seg_w;
+        float draw_px = target_px;
+        if (anim_pill_x) {
+            if (*anim_pill_x <= 0.0f) *anim_pill_x = target_px;
+            *anim_pill_x += (target_px - *anim_pill_x) * input->damp_alpha;
+            if (std::fabs(target_px - *anim_pill_x) < 0.25f) *anim_pill_x = target_px;
+            draw_px = *anim_pill_x;
+        }
+        RectF active_r{draw_px, r.y + pad, seg_w, inner_h};
+        fillRound(active_r, theme::kRadiusInner, theme::kBgHover);
+        drawRound(active_r, theme::kRadiusInner, theme::kBorder, 1.0f, 0.12f);
+        drawTopSpecular(active_r, theme::kRadiusInner);
+
+        // Text pass on top of sliding pill
+        for (int i = 0; i < n; ++i) {
+            RectF sr{r.x + pad + i * seg_w, r.y + pad, seg_w, inner_h};
+            bool active = (selected == i);
+            bool hov = isHovered(sr);
             drawText(options[i], sr, fonts->ui_center_sm,
                      active ? theme::kTextPrimary : (hov ? theme::kTextPrimary : theme::kTextSecondary));
         }
@@ -645,9 +774,11 @@ public:
         return changed;
     }
 
-    // Calm floating tooltip overlay
+    // Calm floating tooltip overlay (respects 350ms hover-intent delay + 0ms peer transfer)
     void drawTooltip(float win_w, float win_h) {
-        if (!input || input->tooltip_text.empty()) return;
+        if (!input) return;
+        input->updateTooltipIntent();
+        if (!input->tooltip_visible || input->tooltip_text.empty()) return;
         float tw = std::min(320.0f, std::max(90.0f, static_cast<float>(input->tooltip_text.size()) * 6.5f + 22.0f));
         float th = 26.0f;
         float tx = std::clamp(input->tooltip_x + 12.0f, 8.0f, win_w - tw - 8.0f);
@@ -657,6 +788,7 @@ public:
         RectF r{tx, ty, tw, th};
         fillRound(r, 6.0f, 0x1A1D26, 0.97f);
         drawRound(r, 6.0f, theme::kBorderStrong, 1.0f, theme::kAlphaStrong);
+        drawTopSpecular(r, 6.0f);
         drawText(input->tooltip_text, RectF{r.x + 10.0f, r.y, r.w - 20.0f, r.h}, fonts->ui_small, theme::kTextPrimary);
     }
 };

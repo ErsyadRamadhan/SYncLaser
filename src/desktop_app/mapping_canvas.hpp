@@ -87,41 +87,44 @@ public:
             }
         }
 
-        // Right floating overlay pills + subtle Reset
+        // Right floating overlay pills (calm NeutralActive with tiny dot — zero Coral clutter) + subtle Reset
         {
             float rx = area.right() - pad_x;
             const float ph = 26.0f;
             const float py = tb_y + 2.0f;
 
-            auto rightPill = [&](const char* lbl, float bw, bool active, const char* tip, bool is_action = false) -> bool {
+            auto rightOverlay = [&](const char* lbl, float bw, bool active, const char* tip) -> bool {
                 if (rx - bw < area.x + pad_x + 280.0f) return false;
                 rx -= bw;
                 RectF pr{rx, py, bw, ph};
-                UiContext::ButtonStyle st = is_action
-                    ? UiContext::ButtonStyle::Ghost
-                    : (active ? UiContext::ButtonStyle::Active : UiContext::ButtonStyle::Subtle);
-                bool hit = ui.button(pr, lbl, st, tip, true, 7.0f);
+                bool hit = ui.overlayPill(pr, lbl, active, tip);
                 rx -= 5.0f;
                 return hit;
             };
 
-            if (rightPill("Reset", 48.0f, false, "Reset 4-corner perspective warp [Ctrl+Z]", true)) {
-                if (on_reset_warp) on_reset_warp();
-                config_changed = true;
+            // Subtle Ghost Reset action
+            if (rx - 48.0f >= area.x + pad_x + 280.0f) {
+                rx -= 48.0f;
+                if (ui.button(RectF{rx, py, 48.0f, ph}, "Reset", UiContext::ButtonStyle::Ghost,
+                              "Reset 4-corner perspective warp [Ctrl+Z]", true, 7.0f)) {
+                    if (on_reset_warp) on_reset_warp();
+                    config_changed = true;
+                }
+                rx -= 5.0f;
             }
-            if (rightPill("Regions", 60.0f, flags.show_regions, "Show editable mapping regions")) {
+            if (rightOverlay("Regions", 66.0f, flags.show_regions, "Show editable mapping regions")) {
                 flags.show_regions = !flags.show_regions;
             }
-            if (rightPill("Dwell", 48.0f, flags.show_dwell, "Highlight corner and dwell hotspots")) {
+            if (rightOverlay("Dwell", 54.0f, flags.show_dwell, "Highlight corner and dwell hotspots")) {
                 flags.show_dwell = !flags.show_dwell;
             }
-            if (rightPill("Blanking", 62.0f, flags.show_blanking, "Show dashed blanking transit paths")) {
+            if (rightOverlay("Blanking", 68.0f, flags.show_blanking, "Show dashed blanking transit paths")) {
                 flags.show_blanking = !flags.show_blanking;
             }
-            if (rightPill("Grid", 42.0f, flags.show_grid, "Toggle calibration grid overlay [G]")) {
+            if (rightOverlay("Grid", 48.0f, flags.show_grid, "Toggle calibration grid overlay [G]")) {
                 flags.show_grid = !flags.show_grid;
             }
-            if (rightPill("Warp", 48.0f, flags.show_corner_pins, "Show interactive 4-corner perspective pins")) {
+            if (rightOverlay("Warp", 54.0f, flags.show_corner_pins, "Show interactive 4-corner perspective pins")) {
                 flags.show_corner_pins = !flags.show_corner_pins;
             }
         }
@@ -375,11 +378,11 @@ public:
                 ui.setColor(theme::kTextPrimary, (active_pin || hov) ? 1.0f : 0.88f);
                 ui.rt->DrawEllipse(D2D1::Ellipse(pin_pts[i], 5.5f, 5.5f), ui.brush, 1.5f);
 
-                // Quiet TL/TR/BL/BR corner label
+                // WCAG AA readable TL/TR/BL/BR corner label
                 float lx_off = (i == 0 || i == 3) ? 10.0f : -28.0f;
                 float ly_off = (i == 0 || i == 1) ? -20.0f : 7.0f;
                 ui.drawText(pin_labels[i], RectF{pin_pts[i].x + lx_off, pin_pts[i].y + ly_off, 24.0f, 14.0f},
-                            ui.fonts->mono_small, theme::kTextPrimary, (active_pin || hov) ? 0.95f : 0.48f);
+                            ui.fonts->mono_small, (active_pin || hov) ? theme::kTextPrimary : theme::kTextMuted, 1.0f);
             }
         }
 
