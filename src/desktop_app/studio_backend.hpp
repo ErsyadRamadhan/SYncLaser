@@ -72,6 +72,11 @@ inline void applyGeometryToFrame(const GeometryTransform& xf, LaserFrame& frame)
     GeometryTransformer::applyTransform(frame, xf);
 }
 
+// Safe saturating unsigned microsecond difference (prevents uint64_t underflow)
+constexpr uint64_t elapsedUs(uint64_t now_us, uint64_t earlier_us) {
+    return (now_us >= earlier_us) ? (now_us - earlier_us) : 0ULL;
+}
+
 } // namespace detail
 
 class StudioBackend {
@@ -500,7 +505,7 @@ private:
             }
 
             // Send periodic HeartbeatPacket (every 1s) so FFGL knows Desktop Studio is alive
-            if (loop_start_us - last_heartbeat_us >= 1000000ULL) {
+            if (last_heartbeat_us == 0 || detail::elapsedUs(loop_start_us, last_heartbeat_us) >= 1000000ULL) {
                 last_heartbeat_us = loop_start_us;
                 HeartbeatPacket hb{};
                 hb.magic = LASERBRIDGE_MAGIC;
@@ -522,7 +527,10 @@ private:
             pollIncomingUdp(recv_buf, got_new_udp, latest_resolume_frame, transport_lat_ms, src_w, src_h, resolume_bpm);
             if (got_new_udp) has_resolume_frame = true;
 
-            const bool resolume_online = (last_resolume_rx_us_ > 0) && ((loop_start_us - last_resolume_rx_us_) < 1500000ULL);
+            // Capture post-poll monotonic timestamp & use saturating subtraction so uint64_t can NEVER underflow
+            const uint64_t post_poll_us = monotonicNowUs();
+            const bool resolume_online = (last_resolume_rx_us_ > 0) &&
+                                         (detail::elapsedUs(post_poll_us, last_resolume_rx_us_) < 1500000ULL);
             const InputSourceMode src_mode = getInputSource();
             const bool use_resolume = (src_mode == InputSourceMode::ResolumeLive) ||
                                       (src_mode == InputSourceMode::Auto && resolume_online && has_resolume_frame);
@@ -567,7 +575,7 @@ private:
                 src_h = static_cast<uint16_t>(pattern_gen.height());
 
                 // Update canvas video preview (flip vertical to match bottom-up Vectorizer coords)
-                if (!resolume_online || (loop_start_us - last_resolume_preview_us_) > 1000000ULL) {
+                if (!resolume_online || detail::elapsedUs(post_poll_us, last_resolume_preview_us_) > 1000000ULL) {
                     PreviewImageSnapshot vs;
                     vs.width = pattern_gen.width();
                     vs.height = pattern_gen.height();
@@ -678,8 +686,9 @@ private:
 
             // Compute FPS window every 500ms
             const uint64_t now_us = monotonicNowUs();
-            if (now_us - fps_window_start_us >= 500000ULL) {
-                double dt = static_cast<double>(now_us - fps_window_start_us) / 1000000.0;
+            const uint64_t fps_elapsed_us = detail::elapsedUs(now_us, fps_window_start_us);
+            if (fps_elapsed_us >= 500000ULL) {
+                double dt = static_cast<double>(fps_elapsed_us) / 1000000.0;
                 uint32_t in_now = in_frame_counter_;
                 meas_in_fps = static_cast<float>((in_now - in_frames_prev) / dt);
                 meas_proc_fps = static_cast<float>(proc_frames_in_win / dt);
@@ -726,7 +735,7 @@ private:
             telemetry_snap_.store(tele);
 
             // Accurate ~60 Hz pacing with near-zero CPU idle overhead
-            const uint64_t elapsed_us = monotonicNowUs() - loop_start_us;
+            const uint64_t elapsed_us = detail::elapsedUs(monotonicNowUs(), loop_start_us);
             constexpr uint64_t kTargetPeriodUs = 16666ULL;
             if (elapsed_us < kTargetPeriodUs) {
                 const uint64_t wait_us = kTargetPeriodUs - elapsed_us;
