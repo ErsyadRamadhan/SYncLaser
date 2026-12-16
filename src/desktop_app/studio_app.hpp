@@ -422,7 +422,54 @@ private:
         pushConfigToBackend(true);
     }
 
+    // 20-step fearless Undo / Redo stack
+    static constexpr size_t kMaxUndoSteps = 20;
+
+    void pushUndoSnapshot(const LaserBridgeConfig& before_cfg) {
+        if (undo_stack_.size() >= kMaxUndoSteps) {
+            undo_stack_.erase(undo_stack_.begin());
+        }
+        undo_stack_.push_back(before_cfg);
+        redo_stack_.clear();
+    }
+
+    void performUndo() {
+        if (undo_stack_.empty()) {
+            showToast("Nothing to undo", theme::kTextMuted);
+            return;
+        }
+        bool keep_arm = config_.arm_laser;
+        bool keep_bo  = config_.blackout;
+        redo_stack_.push_back(config_);
+        if (redo_stack_.size() > kMaxUndoSteps) redo_stack_.erase(redo_stack_.begin());
+        config_ = undo_stack_.back();
+        undo_stack_.pop_back();
+        // Preserve live safety gate (never accidentally re-arm via undo!)
+        config_.arm_laser = keep_arm && config_.arm_laser;
+        config_.blackout  = keep_bo;
+        pushConfigToBackend(true);
+        showToast("Undone", theme::kAccent);
+    }
+
+    void performRedo() {
+        if (redo_stack_.empty()) {
+            showToast("Nothing to redo", theme::kTextMuted);
+            return;
+        }
+        bool keep_arm = config_.arm_laser;
+        bool keep_bo  = config_.blackout;
+        undo_stack_.push_back(config_);
+        if (undo_stack_.size() > kMaxUndoSteps) undo_stack_.erase(undo_stack_.begin());
+        config_ = redo_stack_.back();
+        redo_stack_.pop_back();
+        config_.arm_laser = keep_arm && config_.arm_laser;
+        config_.blackout  = keep_bo;
+        pushConfigToBackend(true);
+        showToast("Redone", theme::kAccent);
+    }
+
     void resetCurrentWarp() {
+        pushUndoSnapshot(config_);
         auto& xf = MappingCanvas::getActiveTransform(config_, active_calib_zone_);
         xf.corner_pin[0][0] = -1.0f; xf.corner_pin[0][1] = -1.0f;
         xf.corner_pin[1][0] =  1.0f; xf.corner_pin[1][1] = -1.0f;
@@ -437,12 +484,20 @@ private:
         const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         const bool ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
 
+        if (vk == VK_F1) {
+            shortcuts_open_ = !shortcuts_open_;
+            if (shortcuts_open_) preset_menu_open_ = false;
+            return;
+        }
         if (vk == VK_SPACE) { toggleBlackout(); return; }
         if (vk == 'A' && shift && !ctrl) { toggleArm(); return; }
         if (vk == 'S' && ctrl) { actionSavePreset(); return; }
-        if (vk == 'Z' && ctrl) { resetCurrentWarp(); return; }
+        if (vk == 'Z' && ctrl && shift) { performRedo(); return; }
+        if (vk == 'Y' && ctrl) { performRedo(); return; }
+        if (vk == 'Z' && ctrl) { performUndo(); return; }
         if (vk == 'G' && !ctrl) { overlay_flags_.show_grid = !overlay_flags_.show_grid; return; }
         if (vk == 'M' && !ctrl) {
+            pushUndoSnapshot(config_);
             if (overlay_flags_.view_mode == CanvasViewMode::Mask) {
                 overlay_flags_.view_mode = CanvasViewMode::Composite;
                 config_.show_mask = false;
@@ -456,10 +511,12 @@ private:
         if (vk == 'F' && !ctrl) {
             backend_.requestFireSweep();
             Logger::instance().info("mode", "Sweep triggered [F].");
+            showToast("Sweep triggered", theme::kAccent);
             return;
         }
         if (vk == VK_ESCAPE) {
             preset_menu_open_ = false;
+            shortcuts_open_ = false;
             return;
         }
         if (!ctrl && !shift && vk >= '1' && vk <= '8') {
@@ -468,9 +525,12 @@ private:
                 OperationalMode::Sweep, OperationalMode::TraceBars, OperationalMode::Spotlight,
                 OperationalMode::LaserCannon, OperationalMode::TraceReveal
             };
-            config_.mode = kBarOrder[vk - '1'];
-            backend_.queueControlCommand(ControlCommandType::MODE_SELECT, 0, 0, static_cast<float>(config_.mode));
-            pushConfigToBackend(true);
+            if (config_.mode != kBarOrder[vk - '1']) {
+                pushUndoSnapshot(config_);
+                config_.mode = kBarOrder[vk - '1'];
+                backend_.queueControlCommand(ControlCommandType::MODE_SELECT, 0, 0, static_cast<float>(config_.mode));
+                pushConfigToBackend(true);
+            }
         }
     }
 
@@ -659,10 +719,17 @@ private:
         RectF bottom_rect{0, body_y + body_h, W, bottom_h};
 
         UiInputState saved_input = input_;
-        if (preset_menu_open_ && preset_menu_rect_.contains(input_.mouse_x, input_.mouse_y)) {
+        const bool modal_blocks =
+            (preset_menu_open_ && preset_menu_rect_.contains(input_.mouse_x, input_.mouse_y)) ||
+            (shortcuts_open_ && shortcuts_rect_.contains(input_.mouse_x, input_.mouse_y));
+        if (modal_blocks) {
             input_.mouse_pressed = false;
             input_.mouse_double_click = false;
+            input_.wheel_delta = 0.0f;
         }
+
+        // Snapshot before frame edits so any discrete edit pushes clean 1-step Undo
+        LaserBridgeConfig cfg_before = config_;
 
         // 1. Center Hero Stage Canvas (~62%+ width)
         if (canvas_.drawAndInteract(
@@ -670,6 +737,7 @@ private:
                 overlay_flags_, prev_frame, video_snap, mask_snap,
                 config_.arm_laser, config_.blackout, tele.static_guard_active,
                 [this]() { resetCurrentWarp(); })) {
+            if (input_.discrete_edit_began) pushUndoSnapshot(cfg_before);
             pushConfigToBackend(true);
         }
 
@@ -677,7 +745,7 @@ private:
         drawLeftRail(ui, left_rect, tele);
 
         // 3. Right Focused Tabbed Inspector (320px)
-        drawRightInspector(ui, right_rect, tele);
+        drawRightInspector(ui, right_rect, tele, cfg_before);
 
         // 4. Minimal Bottom Status Strip & Log Drawer
         drawBottomStatusStrip(ui, bottom_rect, tele);
@@ -691,10 +759,16 @@ private:
             drawPresetMenuOverlay(ui);
         }
 
-        // 7. Non-intrusive Floating Micro-Toast (bottom-center above status strip, zero layout shift)
+        // 7. Dismissible '?' Shortcuts & Quick Guide Popover
+        if (shortcuts_open_) {
+            input_.mouse_pressed = saved_input.mouse_pressed;
+            drawShortcutsPopover(ui, W, H);
+        }
+
+        // 8. Non-intrusive Floating Micro-Toast (bottom-center above status strip, zero layout shift)
         drawMicroToast(ui, center_rect, dt);
 
-        // 8. Hover-intent Tooltip
+        // 9. Hover-intent Tooltip
         ui.drawTooltip(W, H);
 
         HRESULT hr = rt_->EndDraw();
@@ -742,6 +816,16 @@ private:
         if (ui.button(RectF{x, py, 50.0f, ph}, "Save", UiContext::ButtonStyle::Ghost,
                       "Save active preset [Ctrl+S]", true, theme::kRadiusMd)) {
             actionSavePreset();
+        }
+        x += 58.0f;
+
+        // Quiet circular '?' Shortcuts & Quick Guide trigger (F1)
+        shortcuts_btn_rect_ = RectF{x, cy - 14.0f, 28.0f, 28.0f};
+        if (ui.button(shortcuts_btn_rect_, "?",
+                      shortcuts_open_ ? UiContext::ButtonStyle::NeutralActive : UiContext::ButtonStyle::Subtle,
+                      "Keyboard shortcuts & gestures [F1]", true, theme::kRadiusPill)) {
+            shortcuts_open_ = !shortcuts_open_;
+            if (shortcuts_open_) preset_menu_open_ = false;
         }
 
         // Far-right Safety Cluster + Calm Connection Pills
@@ -916,9 +1000,12 @@ private:
             ui.setTooltipIfHovered(row, modeFullTooltip(kModes[i]));
 
             if (hov && input_.mouse_pressed && input_.active_id == 0) {
-                config_.mode = kModes[i];
-                backend_.queueControlCommand(ControlCommandType::MODE_SELECT, 0, 0, static_cast<float>(config_.mode));
-                pushConfigToBackend(true);
+                if (config_.mode != kModes[i]) {
+                    pushUndoSnapshot(config_);
+                    config_.mode = kModes[i];
+                    backend_.queueControlCommand(ControlCommandType::MODE_SELECT, 0, 0, static_cast<float>(config_.mode));
+                    pushConfigToBackend(true);
+                }
                 active = true;
             }
 
@@ -1000,7 +1087,8 @@ private:
     // -------------------------------------------------------------------------
     // RIGHT FOCUSED INSPECTOR (320px — 3 Clean Segmented Tabs + Soft Cards)
     // -------------------------------------------------------------------------
-    void drawRightInspector(UiContext& ui, const RectF& panel, const TelemetrySnapshot& tele) {
+    void drawRightInspector(UiContext& ui, const RectF& panel, const TelemetrySnapshot& tele,
+                            const LaserBridgeConfig& cfg_before) {
         ui.fillRect(panel, theme::kBgPanel);
         ui.drawLine(panel.x + 0.5f, panel.y, panel.x + 0.5f, panel.bottom(),
                     theme::kBorderSubtle, 1.0f, theme::kAlphaSubtle);
@@ -1018,22 +1106,22 @@ private:
         RectF scroll_area{panel.x, body_top, panel.w, std::max(80.0f, panel.bottom() - body_top)};
 
         float& tab_scroll = tab_scroll_[cur_tab];
+        float& tab_target = tab_scroll_target_[cur_tab];
         float& tab_content_h = tab_content_h_[cur_tab];
-        if (scroll_area.contains(input_.mouse_x, input_.mouse_y) && std::fabs(input_.wheel_delta) > 0.01f) {
-            tab_scroll -= input_.wheel_delta * 40.0f;
-        }
-        float max_scroll = std::max(0.0f, tab_content_h - scroll_area.h + 18.0f);
-        tab_scroll = std::clamp(tab_scroll, 0.0f, max_scroll);
+        const float scroll_damp = 1.0f - std::exp(-input_.dt * 20.0f);
+        tab_scroll += (tab_target - tab_scroll) * scroll_damp;
+        if (std::fabs(tab_target - tab_scroll) < 0.25f) tab_scroll = tab_target;
 
         RectF prev_clip = ui.clip_rect;
         ui.clip_rect = scroll_area;
         ui.rt->PushAxisAlignedClip(scroll_area.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
         const float cx = panel.x + pad;
-        const float cw = panel.w - pad * 2.0f - 4.0f; // leave 4px breathing room for slim scrollbar
+        const float cw = panel.w - pad * 2.0f - 4.0f;
         float y = body_top + 4.0f - tab_scroll;
         const float y_start = y;
         bool dirty = false;
+        bool discrete_click_dirty = false;
 
         // Helper to draw a soft SaaS card with auto-fitted height (cached per card index, exact after frame 0)
         auto runCard = [&](int card_slot, auto&& body_fn) {
@@ -1294,10 +1382,11 @@ private:
 
                 float bw = (iw - 8.0f) * 0.5f;
                 if (ui.button(RectF{ix, iy, bw, 28.0f}, "Reset Transform", UiContext::ButtonStyle::Default, nullptr, true)) {
-                    xf.reset(); dirty = true;
+                    xf.reset(); dirty = true; discrete_click_dirty = true;
+                    showToast("Transform reset", theme::kAccent);
                 }
                 if (ui.button(RectF{ix + bw + 8.0f, iy, bw, 28.0f}, "Reset Warp", UiContext::ButtonStyle::Default,
-                              "Reset 4-corner perspective pins [Ctrl+Z]", true)) {
+                              "Reset 4-corner perspective pins (undoable with Ctrl+Z)", true)) {
                     resetCurrentWarp(); dirty = true;
                 }
                 iy += 34.0f;
@@ -1396,7 +1485,7 @@ private:
 
                 std::string s1 = tele.beyond_connected
                     ? (std::string("Connected  \xC2\xB7  ") + (tele.beyond_version[0] ? tele.beyond_version : "BEYOND"))
-                    : "BEYOND Offline";
+                    : "BEYOND offline";
                 char s2[72];
                 std::snprintf(s2, sizeof(s2), "%u zones  \xC2\xB7  %u projectors",
                               tele.beyond_zone_count, tele.beyond_projector_count);
@@ -1490,9 +1579,27 @@ private:
         ui.rt->PopAxisAlignedClip();
         ui.clip_rect = prev_clip;
 
+        // Apply unconsumed mouse-wheel scroll AFTER sliders had first priority
+        if (scroll_area.contains(input_.mouse_x, input_.mouse_y) && std::fabs(input_.wheel_delta) > 0.01f) {
+            tab_target -= input_.wheel_delta * 44.0f;
+            input_.wheel_delta = 0.0f;
+        }
+        float max_scroll = std::max(0.0f, tab_content_h - scroll_area.h + 18.0f);
+        tab_target = std::clamp(tab_target, 0.0f, max_scroll);
+        tab_scroll = std::clamp(tab_scroll, 0.0f, max_scroll);
+
         drawScrollbar(ui, scroll_area, tab_scroll, tab_content_h);
 
-        if (dirty) pushConfigToBackend(true);
+        // Push clean 1-step Undo snapshot on discrete edits / drag-start / slider-wheel / reset
+        if (dirty) {
+            if (input_.discrete_edit_began || discrete_click_dirty || input_.mouse_pressed) {
+                pushUndoSnapshot(cfg_before);
+            }
+            if (!input_.reset_toast_label.empty()) {
+                showToast(input_.reset_toast_label + " reset", theme::kAccent);
+            }
+            pushConfigToBackend(true);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1541,8 +1648,8 @@ private:
                 RectF chip{ex, y + 4.0f, chip_w, h - 8.0f};
                 bool hov = is_beyond_err && ui.isHovered(chip);
                 if (hov) {
-                    ui.fillRound(chip, 10.0f, theme::kBgHover, 0.85f);
-                    ui.drawRound(chip, 10.0f, theme::kBorder, 1.0f, theme::kAlphaBorder);
+                    ui.fillRound(chip, 10.0f, theme::kBgHover, 0.92f);
+                    ui.drawRound(chip, 10.0f, theme::kBorderStrong, 1.0f, theme::kAlphaStrong);
                 }
                 if (hov && input_.mouse_pressed && input_.active_id == 0) {
                     triggerReconnectBeyond();
@@ -1602,6 +1709,68 @@ private:
         }
     }
 
+    // -------------------------------------------------------------------------
+    // DISMISSIBLE '?' KEYBOARD SHORTCUTS & GESTURES POPOVER (F1 / Esc)
+    // -------------------------------------------------------------------------
+    void drawShortcutsPopover(UiContext& ui, float win_w, float win_h) {
+        const float mw = 348.0f;
+        const float mh = 350.0f;
+        float px = std::clamp(shortcuts_btn_rect_.x, 12.0f, win_w - mw - 12.0f);
+        float py = shortcuts_btn_rect_.bottom() + 6.0f;
+        if (py + mh > win_h - 12.0f) py = win_h - mh - 12.0f;
+        shortcuts_rect_ = RectF{px, py, mw, mh};
+
+        if (input_.mouse_pressed && !shortcuts_rect_.contains(input_.mouse_x, input_.mouse_y) &&
+            !shortcuts_btn_rect_.contains(input_.mouse_x, input_.mouse_y)) {
+            shortcuts_open_ = false;
+            return;
+        }
+
+        RectF shadow{px - 1.0f, py - 1.0f, mw + 2.0f, mh + 2.0f};
+        ui.fillRound(shadow, theme::kRadiusCard + 1.0f, 0x050608, 0.76f);
+        ui.fillRound(shortcuts_rect_, theme::kRadiusCard, theme::kBgCard, 0.98f);
+        ui.drawRound(shortcuts_rect_, theme::kRadiusCard, theme::kBorderStrong, 1.0f, theme::kAlphaStrong);
+        ui.drawTopSpecular(shortcuts_rect_, theme::kRadiusCard);
+
+        const float x = px + 16.0f;
+        const float w = mw - 32.0f;
+        float y = py + 14.0f;
+
+        ui.drawText("Keyboard Shortcuts", RectF{x, y, w - 50.0f, 20.0f}, fonts_.ui_card, theme::kTextPrimary);
+        ui.drawText("Esc to close", RectF{x + w - 76.0f, y, 76.0f, 20.0f}, fonts_.ui_right_sm, theme::kTextMuted);
+        y += 26.0f;
+
+        auto drawKeyRow = [&](const char* keycap, const char* desc) {
+            float kw = std::max(46.0f, static_cast<float>(std::strlen(keycap)) * 6.8f + 14.0f);
+            RectF kr{x, y + 1.0f, kw, 19.0f};
+            ui.fillRound(kr, 4.0f, theme::kBgControl);
+            ui.drawRound(kr, 4.0f, theme::kBorder, 1.0f, 0.12f);
+            ui.drawText(keycap, kr, fonts_.ui_center_sm, theme::kTextPrimary);
+            ui.drawText(desc, RectF{x + kw + 10.0f, y, w - kw - 10.0f, 21.0f}, fonts_.ui_small, theme::kTextSecondary);
+            y += 23.0f;
+        };
+
+        drawKeyRow("Space", "Emergency Blackout / Resume");
+        drawKeyRow("Shift+A", "Arm Laser / Standby");
+        drawKeyRow("1 - 8", "Switch Laser Modes");
+        drawKeyRow("Ctrl+Z / Y", "Undo / Redo Edit");
+        drawKeyRow("Ctrl+S", "Save Active Preset");
+        drawKeyRow("G", "Toggle Alignment Guides");
+        drawKeyRow("M", "Toggle Binary Mask View");
+        drawKeyRow("F", "Fire Sweep Trigger");
+        drawKeyRow("F1", "Toggle Shortcuts Guide");
+
+        y += 4.0f;
+        ui.drawLine(x, y, x + w, y, theme::kBorderSubtle, 1.0f, theme::kAlphaSubtle);
+        y += 8.0f;
+
+        ui.drawText("Canvas & Slider Gestures", RectF{x, y, w, 18.0f}, fonts_.ui_semibold, theme::kTextPrimary);
+        y += 22.0f;
+        drawKeyRow("Drag Pins", "4-Corner Perspective Warp");
+        drawKeyRow("Scroll", "Uniform Scale / Slider Fine-Tune (Shift 10x)");
+        drawKeyRow("Dbl-Click", "Reset Slider to Default");
+    }
+
     // Non-intrusive floating micro-toast (bottom-center above status strip, zero layout shift)
     void drawMicroToast(UiContext& ui, const RectF& center_rect, float dt) {
         if (!toast_active_) return;
@@ -1646,7 +1815,9 @@ private:
         float max_s = std::max(1.0f, content_h - panel.h + 18.0f);
         float frac = std::clamp(scroll / max_s, 0.0f, 1.0f);
         float ty = panel.y + 7.0f + frac * (track_h - thumb_h);
-        ui.fillRound(RectF{panel.right() - 6.0f, ty, 3.5f, thumb_h}, 1.75f, theme::kBorderStrong, 0.22f);
+        RectF thumb{panel.right() - 6.0f, ty, 4.0f, thumb_h};
+        bool hov = RectF{panel.right() - 12.0f, panel.y, 12.0f, panel.h}.contains(input_.mouse_x, input_.mouse_y);
+        ui.fillRound(thumb, 2.0f, theme::kTextMuted, hov ? 0.65f : 0.35f);
     }
 
     HINSTANCE hinst_ = nullptr;
@@ -1673,8 +1844,12 @@ private:
     bool adv_extract_open_ = false;
     bool galvo_tuning_open_ = false;
     std::array<float, 3> tab_scroll_{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> tab_scroll_target_{0.0f, 0.0f, 0.0f};
     std::array<float, 3> tab_content_h_{600.0f, 600.0f, 600.0f};
     std::array<float, 10> card_heights_{};
+
+    std::vector<LaserBridgeConfig> undo_stack_;
+    std::vector<LaserBridgeConfig> redo_stack_;
 
     int active_calib_zone_ = 0;
     int selected_region_idx_ = -1;
@@ -1683,6 +1858,10 @@ private:
     bool preset_menu_open_ = false;
     RectF preset_btn_rect_{};
     RectF preset_menu_rect_{};
+
+    bool shortcuts_open_ = false;
+    RectF shortcuts_btn_rect_{};
+    RectF shortcuts_rect_{};
 
     bool log_drawer_open_ = false;
 

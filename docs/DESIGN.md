@@ -106,13 +106,20 @@ All colors map to tokens in `src/desktop_app/studio_theme.hpp`. No arbitrary hex
 
 ---
 
-## 5. Layout Principles & Motion Performance
+## 5. Layout Principles, Live-Show Ergonomics & Motion Performance
 
 - **Spatial Rhythm:** 4px/8px grid. Top Header `52px` (fixed), Left Mode Rail `204px` (fixed), Right Inspector `320px` (fixed), Bottom Status Strip `32px` (fixed, expandable to `180px` Diagnostics Log Drawer). Card internal padding `14px`, card vertical gap `12px`.
+- **One Term Per Concept:** Canvas view selector uses `Composite | Laser | Mask | Calib`; canvas overlay pills use `Warp | Guides | Blanking | Dwell | Regions | Reset` (zero duplicate `Grid` labels).
+- **Live-Show Ergonomics:**
+  - **Fearless Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** 20-step config undo/redo stack (discrete snapshots before edits, including `Reset Warp`), confirmed via `Undone` / `Redone` micro-toast.
+  - **Slider Fine-Tuning:** Drag, `Shift`+drag (5× finer), mouse-wheel while hovering a slider (1% step, or 0.1% with `Shift`, consuming wheel input so the inspector does not scroll), and double-click to reset to default with micro-toast confirmation.
+  - **Peripheral Safety Signifier:** Viewport frame shifts to `1.5px` Amber (`#F59E0B`) + subtle `Armed · Live` corner pill when armed, and `1.5px` Crimson (`#EF4444`) + calm centered `Blackout Active · Press Space to Resume` overlay pill during blackout.
+  - **Quick Shortcuts Guide (`?` / `F1`):** Dismissible floating popover (`Esc` or outside click) documenting all hotkeys and canvas/slider gestures without cluttering the stage.
+  - **Smooth Inspector Scroll:** Damped inspector scroll with slim `4px` rounded scrollbar thumb shown only on overflow.
 - **Chrome Stability:** Persistent bars never resize when status messages or telemetry values change; long strings clip cleanly without wrapping.
 - **Motion Performance (60 FPS Direct2D, Zero Allocations):**
   - High-frequency actions (canvas drag, mode hotkeys `1–8`, emergency `Space` blackout): `0ms` instant response.
-  - Micro-interactions (toggle knob slide, inspector tab indicator slide, slider hover halo, micro-toast fade): exponential ease-out damping (`1 - exp(-dt * 18.0f)`, ~140ms settle), computed from frame `dt` with zero heap allocations and zero layout thrash.
+  - Micro-interactions (toggle knob slide, inspector tab indicator slide, slider hover halo, inspector scroll, micro-toast fade): exponential ease-out damping (`1 - exp(-dt * 18.0f)`, ~140ms settle), computed from frame `dt` with zero heap allocations and zero layout thrash.
   - Zero endless pulsing dots or ambient background animations.
 
 ---

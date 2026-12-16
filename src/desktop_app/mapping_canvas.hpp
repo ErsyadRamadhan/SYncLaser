@@ -71,12 +71,12 @@ public:
         const float tb_y = area.y + 8.0f;
         const float tb_h = 30.0f;
 
-        // Left floating segmented pill: Composite | Laser | Mask | Grid
+        // Left floating segmented pill: Composite | Laser | Mask | Calib (eliminates duplicate 'Grid')
         {
             const float seg_w = std::min(272.0f, area.w * 0.44f);
             int vm = static_cast<int>(flags.view_mode);
             if (ui.segmentedControl(RectF{area.x + pad_x, tb_y, seg_w, tb_h},
-                                    vm, {"Composite", "Laser", "Mask", "Grid"}, false,
+                                    vm, {"Composite", "Laser", "Mask", "Calib"}, false,
                                     "Switch stage preview mode")) {
                 flags.view_mode = static_cast<CanvasViewMode>(vm);
                 cfg.show_mask = (flags.view_mode == CanvasViewMode::Mask);
@@ -106,7 +106,7 @@ public:
             if (rx - 48.0f >= area.x + pad_x + 280.0f) {
                 rx -= 48.0f;
                 if (ui.button(RectF{rx, py, 48.0f, ph}, "Reset", UiContext::ButtonStyle::Ghost,
-                              "Reset 4-corner perspective warp [Ctrl+Z]", true, 7.0f)) {
+                              "Reset 4-corner perspective warp (undoable with Ctrl+Z)", true, 7.0f)) {
                     if (on_reset_warp) on_reset_warp();
                     config_changed = true;
                 }
@@ -121,7 +121,7 @@ public:
             if (rightOverlay("Blanking", 68.0f, flags.show_blanking, "Show dashed blanking transit paths")) {
                 flags.show_blanking = !flags.show_blanking;
             }
-            if (rightOverlay("Grid", 48.0f, flags.show_grid, "Toggle calibration grid overlay [G]")) {
+            if (rightOverlay("Guides", 60.0f, flags.show_grid, "Toggle alignment guides [G]")) {
                 flags.show_grid = !flags.show_grid;
             }
             if (rightOverlay("Warp", 54.0f, flags.show_corner_pins, "Show interactive 4-corner perspective pins")) {
@@ -149,9 +149,15 @@ public:
             vp_h
         };
 
-        // Rounded matte projection well (#07080A, r=10px)
+        // Rounded matte projection well (#07080A, r=10px) with peripheral safety frame signifier
         ui.fillRound(vp, theme::kRadiusCard, theme::kBgCanvasWell);
-        ui.drawRound(vp, theme::kRadiusCard, theme::kBorder, 1.0f, theme::kAlphaBorder);
+        if (is_blackout) {
+            ui.drawRound(vp, theme::kRadiusCard, theme::kCrimson, 1.5f, 0.85f);
+        } else if (is_armed) {
+            ui.drawRound(vp, theme::kRadiusCard, theme::kAmber, 1.5f, 0.78f);
+        } else {
+            ui.drawRound(vp, theme::kRadiusCard, theme::kBorder, 1.0f, theme::kAlphaBorder);
+        }
 
         auto laserToScreen = [&](float lx, float ly) -> D2D1_POINT_2F {
             float sx = vp.x + (lx * 0.5f + 0.5f) * vp.w;
@@ -345,17 +351,33 @@ public:
             ui.rt->DrawEllipse(D2D1::Ellipse(center_pt, 4.5f, 4.5f), ui.brush, 1.1f);
         }
 
-        // Calm Status Pills inside Viewport ONLY when active safety event occurs
+        // Peripheral Safety Status Pills inside Viewport
         if (is_blackout) {
-            RectF banner{vp.x + vp.w * 0.5f - 104.0f, vp.y + vp.h * 0.5f - 20.0f, 208.0f, 40.0f};
-            ui.fillRound(banner, 10.0f, theme::kBgPanel, 0.95f);
-            ui.drawRound(banner, 10.0f, theme::kCrimson, 1.2f, 0.65f);
-            ui.drawText("Blackout Active  ·  Space", banner, ui.fonts->ui_center, theme::kCrimsonSoft);
-        } else if (hotspot_active) {
-            RectF banner{vp.x + vp.w * 0.5f - 98.0f, vp.y + 12.0f, 196.0f, 28.0f};
-            ui.fillRound(banner, 14.0f, theme::kBgPanel, 0.92f);
-            ui.drawRound(banner, 14.0f, theme::kAmber, 1.0f, 0.55f);
-            ui.drawText("Static Guard Active", banner, ui.fonts->ui_center_sm, theme::kAmber);
+            RectF banner{vp.x + vp.w * 0.5f - 150.0f, vp.y + vp.h * 0.5f - 21.0f, 300.0f, 42.0f};
+            ui.fillRound(banner, theme::kRadiusCard, theme::kBgCard, 0.94f);
+            ui.drawRound(banner, theme::kRadiusCard, theme::kCrimson, 1.2f, 0.45f);
+            ui.drawTopSpecular(banner, theme::kRadiusCard);
+            ui.setColor(theme::kCrimson, 1.0f);
+            ui.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(banner.x + 18.0f, banner.y + banner.h * 0.5f), 3.5f, 3.5f), ui.brush);
+            ui.drawText("Blackout Active  \xC2\xB7  Press Space to Resume",
+                        RectF{banner.x + 28.0f, banner.y, banner.w - 36.0f, banner.h},
+                        ui.fonts->ui_semibold, theme::kTextPrimary);
+        } else {
+            if (is_armed) {
+                RectF arm_pill{vp.right() - 108.0f, vp.y + 12.0f, 96.0f, 24.0f};
+                ui.fillRound(arm_pill, 12.0f, theme::kBgRoot, 0.84f);
+                ui.drawRound(arm_pill, 12.0f, theme::kAmber, 1.0f, 0.55f);
+                ui.setColor(theme::kAmber, 1.0f);
+                ui.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(arm_pill.x + 12.0f, arm_pill.y + 12.0f), 3.0f, 3.0f), ui.brush);
+                ui.drawText("Armed \xC2\xB7 Live", RectF{arm_pill.x + 20.0f, arm_pill.y, arm_pill.w - 24.0f, arm_pill.h},
+                            ui.fonts->ui_small, theme::kAmber);
+            }
+            if (hotspot_active) {
+                RectF banner{vp.x + vp.w * 0.5f - 98.0f, vp.y + 12.0f, 196.0f, 28.0f};
+                ui.fillRound(banner, 14.0f, theme::kBgPanel, 0.92f);
+                ui.drawRound(banner, 14.0f, theme::kAmber, 1.0f, 0.55f);
+                ui.drawText("Static Guard Active", banner, ui.fonts->ui_center_sm, theme::kAmber);
+            }
         }
 
         ui.rt->PopAxisAlignedClip();
@@ -408,6 +430,7 @@ public:
                         drag_mode_ = DragMode::CornerPin;
                         drag_pin_idx_ = i;
                         ui.input->active_id = kCanvasDragId;
+                        ui.input->discrete_edit_began = true;
                         grabbed = true;
                         break;
                     }
@@ -416,6 +439,7 @@ public:
             if (!grabbed && std::hypot(ui.input->mouse_x - center_pt.x, ui.input->mouse_y - center_pt.y) <= 11.0f) {
                 drag_mode_ = DragMode::CenterPos;
                 ui.input->active_id = kCanvasDragId;
+                ui.input->discrete_edit_began = true;
                 grabbed = true;
             }
             if (!grabbed && flags.show_regions && !cfg.regions.empty()) {
@@ -426,6 +450,7 @@ public:
                         selected_region_idx = i;
                         drag_mode_ = DragMode::RegionResize;
                         ui.input->active_id = kCanvasDragId;
+                        ui.input->discrete_edit_began = true;
                         grabbed = true;
                         break;
                     }
@@ -435,6 +460,7 @@ public:
                         region_drag_offset_x_ = ((ui.input->mouse_x - vp.x) / std::max(1.0f, vp.w)) - reg.x;
                         region_drag_offset_y_ = ((ui.input->mouse_y - vp.y) / std::max(1.0f, vp.h)) - reg.y;
                         ui.input->active_id = kCanvasDragId;
+                        ui.input->discrete_edit_began = true;
                         grabbed = true;
                         break;
                     }

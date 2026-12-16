@@ -76,6 +76,10 @@ struct UiInputState {
     AnimSlot anim_slots[kMaxAnimSlots]{};
     size_t anim_slot_count = 0;
 
+    // Discrete interaction event flags for Undo/Toast hooks (never 60/sec during drag)
+    bool discrete_edit_began = false;
+    std::string reset_toast_label;
+
     // Hover-intent tooltip state (350ms initial delay, 0ms peer transfer, 250ms grace)
     std::string tooltip_text;
     std::string prev_tooltip_text;
@@ -105,6 +109,8 @@ struct UiInputState {
         dt = std::clamp(frame_dt, 0.001f, 0.05f);
         damp_alpha = 1.0f - std::exp(-dt * 18.0f); // ~140ms smooth ease-out
         tooltip_text.clear();
+        discrete_edit_began = false;
+        reset_toast_label.clear();
     }
 
     void updateTooltipIntent() {
@@ -572,13 +578,26 @@ public:
         bool changed = false;
         if (hov && input->mouse_double_click) {
             if (std::fabs(value - def_v) > 1e-6f) {
+                input->discrete_edit_began = true;
                 value = def_v;
                 changed = true;
+                input->reset_toast_label = label ? label : "";
             }
             input->active_id = 0;
+        } else if (hov && input->active_id == 0 && std::fabs(input->wheel_delta) > 0.01f) {
+            // Smooth mouse-wheel fine-tuning (1% per notch; 0.1% with Shift) — consumes wheel_delta
+            float step = (max_v - min_v) * (input->shift_down ? 0.001f : 0.01f) * input->wheel_delta;
+            float nv = std::clamp(value + step, min_v, max_v);
+            if (std::fabs(nv - value) > 1e-6f) {
+                input->discrete_edit_began = true;
+                value = nv;
+                changed = true;
+            }
+            input->wheel_delta = 0.0f;
         } else if (hov && input->mouse_pressed && input->active_id == 0) {
             input->active_id = id;
             active = true;
+            input->discrete_edit_began = true;
             input->drag_start_x = input->mouse_x;
             input->drag_start_val = value;
             if (!input->shift_down) {
@@ -609,14 +628,14 @@ public:
         value = std::clamp(value, min_v, max_v);
         float frac = (max_v > min_v) ? ((value - min_v) / (max_v - min_v)) : 0.0f;
 
-        // Top row: Title Case label left, tabular Consolas value right
+        // Top row: Title Case label left, tabular Consolas value right (highlights on hover/drag)
         drawText(label, RectF{x, y, w * 0.68f, 18.0f}, fonts->ui_small,
                  (hov || active) ? theme::kTextPrimary : theme::kTextSecondary);
 
         char val_buf[64];
         std::snprintf(val_buf, sizeof(val_buf), fmt_str, value);
         drawText(val_buf, RectF{x + w * 0.56f, y, w * 0.44f, 18.0f}, fonts->mono_right,
-                 active ? theme::kAccentBright : theme::kTextPrimary);
+                 (hov || active) ? theme::kAccentBright : theme::kTextPrimary);
 
         // 4px refined track
         const float ty = y + 25.0f;
@@ -649,6 +668,19 @@ public:
     bool sliderInt(float x, float& y, float w, const char* label, int& value,
                    int min_v, int max_v, int def_v, const char* suffix = "",
                    const char* tooltip = nullptr, uint32_t id_salt = 0) {
+        // Handle exact integer wheel stepping (+/-1, or +/-10 with Ctrl) before delegating to float slider
+        RectF row{x, y, w, 38.0f};
+        bool wheel_changed = false;
+        if (isHovered(row) && input->active_id == 0 && std::fabs(input->wheel_delta) > 0.01f) {
+            int step = (input->ctrl_down ? 10 : 1) * (input->wheel_delta > 0.0f ? 1 : -1);
+            int nv = std::clamp(value + step, min_v, max_v);
+            if (nv != value) {
+                input->discrete_edit_began = true;
+                value = nv;
+                wheel_changed = true;
+            }
+            input->wheel_delta = 0.0f;
+        }
         float fv = static_cast<float>(value);
         char fmt[32];
         std::snprintf(fmt, sizeof(fmt), "%%.0f%s", suffix ? suffix : "");
@@ -659,7 +691,7 @@ public:
             value = nv;
             return true;
         }
-        return ch;
+        return ch || wheel_changed;
     }
 
     // Unified SaaS Segmented Control (well + nested elevated pill; optional damped sliding pill x)
