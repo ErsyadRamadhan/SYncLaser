@@ -127,7 +127,10 @@ public:
         }
         state.trail_count = live_count;
 
-        // 1. Draw circular spotlight perimeter laser ring
+        // 1. Draw ONLY the circular spotlight perimeter laser ring.
+        // Resolume video reveals the visual clip inside the circle (with rim glow & afterglow);
+        // the laser stays a crisp, clean circle riding the aperture without tracing visual clutter inside.
+        (void)input_paths;
         const int circle_segments = std::clamp(static_cast<int>(radius * 96.0f), 20, 48);
         LaserPath spot_ring;
         spot_ring.closed = true;
@@ -145,62 +148,6 @@ public:
             spot_ring.addPoint(pt);
         }
         out_paths.push_back(std::move(spot_ring));
-
-        // 2. Clip input contours cleanly to inside the spotlight circle (including closing segments & boundary crossings)
-        const float r_sq = radius * radius;
-        const float sample_step = std::max(0.01f, radius * 0.2f);
-
-        for (const auto& path : input_paths) {
-            const auto& pts = path.points;
-            const size_t n = pts.size();
-            if (n < 2) continue;
-
-            const size_t seg_count = path.closed ? n : (n - 1);
-            LaserPath inside_segment;
-            inside_segment.closed = false;
-
-            auto flushSeg = [&]() {
-                if (inside_segment.size() >= 2) {
-                    out_paths.push_back(std::move(inside_segment));
-                }
-                inside_segment = LaserPath();
-                inside_segment.closed = false;
-            };
-
-            for (size_t i = 0; i < seg_count; ++i) {
-                const LaserPoint& a = pts[i];
-                const LaserPoint& b = pts[(i + 1) % n];
-                const float dist = a.distanceTo(b);
-                const int steps = std::max(1, static_cast<int>(std::ceil(dist / sample_step)));
-
-                for (int s = 0; s < steps; ++s) {
-                    const float t = static_cast<float>(s) / static_cast<float>(steps);
-                    LaserPoint p{};
-                    p.x = a.x + t * (b.x - a.x);
-                    p.y = a.y + t * (b.y - a.y);
-                    p.r = static_cast<uint8_t>(a.r + t * (static_cast<float>(b.r) - static_cast<float>(a.r)));
-                    p.g = static_cast<uint8_t>(a.g + t * (static_cast<float>(b.g) - static_cast<float>(a.g)));
-                    p.b = static_cast<uint8_t>(a.b + t * (static_cast<float>(b.b) - static_cast<float>(a.b)));
-                    p.flags = 0;
-
-                    const float dx = p.x - center_x;
-                    const float dy = p.y - center_y;
-                    if (dx * dx + dy * dy <= r_sq) {
-                        inside_segment.addPoint(p);
-                    } else if (!inside_segment.empty()) {
-                        flushSeg();
-                    }
-                }
-            }
-
-            const LaserPoint& end_pt = path.closed ? pts.front() : pts.back();
-            const float ex = end_pt.x - center_x;
-            const float ey = end_pt.y - center_y;
-            if (ex * ex + ey * ey <= r_sq) {
-                inside_segment.addPoint(end_pt);
-            }
-            flushSeg();
-        }
     }
 
     // Backward-compatible stateless static overload

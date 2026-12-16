@@ -181,9 +181,9 @@ public:
             const LaserPath& src_path = input_paths[op.path_idx];
 
             if (total_travel >= accumulated_dist + op.length) {
-                // Completed shape: stays permanently revealed
+                // Completed shape: stays permanently revealed on Resolume VIDEO only.
+                // Do NOT re-trace completed shapes on the laser so the laser stays a single hot reveal pen.
                 state.completed_shapes++;
-                out_paths.push_back(src_path);
             } else if (total_travel > accumulated_dist) {
                 // Active shape being traced by single hot pen with fading tail
                 const float local_progress = total_travel - accumulated_dist;

@@ -214,73 +214,10 @@ public:
             }
         }
 
-        // 3. Reveal underlying clip contours inside the UNION of all persistent blast holes
-        if (state.hole_count >= target_hits) {
-            // Fully revealed: draw all contours cleanly
-            for (const auto& p : input_paths) {
-                if (!p.points.empty()) out_paths.push_back(p);
-            }
-            return;
-        }
-
-        auto isInsideAnyHole = [&](float x, float y) -> bool {
-            for (int i = 0; i < state.hole_count; ++i) {
-                const float dx = x - state.holes[i].x;
-                const float dy = y - state.holes[i].y;
-                const float r = state.holes[i].radius;
-                if (dx * dx + dy * dy <= r * r) return true;
-            }
-            return false;
-        };
-
-        const float sample_step = std::max(0.015f, hole_radius * 0.25f);
-        for (const auto& path : input_paths) {
-            const auto& pts = path.points;
-            const size_t n = pts.size();
-            if (n < 2) continue;
-
-            const size_t seg_count = path.closed ? n : (n - 1);
-            LaserPath revealed_segment;
-            revealed_segment.closed = false;
-
-            auto flushSeg = [&]() {
-                if (revealed_segment.size() >= 2) {
-                    out_paths.push_back(std::move(revealed_segment));
-                }
-                revealed_segment = LaserPath();
-                revealed_segment.closed = false;
-            };
-
-            for (size_t i = 0; i < seg_count; ++i) {
-                const LaserPoint& a = pts[i];
-                const LaserPoint& b = pts[(i + 1) % n];
-                const float dist = a.distanceTo(b);
-                const int steps = std::max(1, static_cast<int>(std::ceil(dist / sample_step)));
-
-                for (int s = 0; s < steps; ++s) {
-                    const float t = static_cast<float>(s) / static_cast<float>(steps);
-                    LaserPoint p{};
-                    p.x = a.x + t * (b.x - a.x);
-                    p.y = a.y + t * (b.y - a.y);
-                    p.r = static_cast<uint8_t>(a.r + t * (static_cast<float>(b.r) - static_cast<float>(a.r)));
-                    p.g = static_cast<uint8_t>(a.g + t * (static_cast<float>(b.g) - static_cast<float>(a.g)));
-                    p.b = static_cast<uint8_t>(a.b + t * (static_cast<float>(b.b) - static_cast<float>(a.b)));
-                    p.flags = 0;
-
-                    if (isInsideAnyHole(p.x, p.y)) {
-                        revealed_segment.addPoint(p);
-                    } else if (!revealed_segment.empty()) {
-                        flushSeg();
-                    }
-                }
-            }
-
-            const LaserPoint& end_pt = path.closed ? pts.front() : pts.back();
-            if (isInsideAnyHole(end_pt.x, end_pt.y)) {
-                revealed_segment.addPoint(end_pt);
-            }
-            flushSeg();
-        }
+        // Resolume video reveals the clip through the persistent blast holes;
+        // the laser outputs ONLY the pulsed cannon bolts and expanding impact ripples (not visual clip traces).
+        (void)input_paths;
+        (void)hole_radius;
     }
 
     // Backward-compatible stateless static overload

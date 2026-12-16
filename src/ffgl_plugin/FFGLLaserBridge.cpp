@@ -193,7 +193,8 @@ void main()
             float rad = sweepAngle * 0.0174532925;
             vec2 dir = vec2(cos(rad), sin(rad));
             float proj = dot(centered, dir);
-            float plane = -1.41421356 + 2.82842712 * sweepProgress;
+            float halfExtent = abs(dir.x) + abs(dir.y);
+            float plane = -halfExtent + 2.0 * halfExtent * sweepProgress;
             bool visible = (sweepAction == 1) ? (proj <= plane) : (proj >= plane);
             if (!visible) mask = 0.0;
         }
@@ -228,7 +229,8 @@ void main()
         vec2 perp = vec2(-dir.y, dir.x);
         float proj = dot(centered, dir);
         float along = dot(centered, perp);
-        float plane = -1.41421356 + 2.82842712 * sweepProgress;
+        float halfExtent = abs(dir.x) + abs(dir.y);
+        float plane = -halfExtent + 2.0 * halfExtent * sweepProgress;
 
         bool visible = (sweepAction == 1) ? (proj <= plane) : (proj >= plane);
         if (!visible) {
