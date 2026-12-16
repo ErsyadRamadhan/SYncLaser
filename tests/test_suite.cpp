@@ -1685,6 +1685,237 @@ void test12_SoakConcurrencyAndMemoryStability() {
     endStage(det.str());
 }
 
+// ============================================================================
+// TEST 13: Cursive-Blanking ("Huruf Sambung"), Frame-Wrap & UDP Blanking-Safe Regression
+// ============================================================================
+void test13_CursiveBlankingAndFrameWrapRegression() {
+    beginStage(13, "Cursive-Blanking, Frame-Wrap & UDP Blanking-Safe Regression");
+
+    // 13A. 8 disconnected vertical lines across tight & normal point budgets (150, 300, 500, 1500)
+    //      with blank_dwell=1 (must enforce >= 2) and blank_dwell=3.
+    std::vector<LaserPath> lines;
+    for (int i = 0; i < 8; ++i) {
+        const float x = -0.84f + static_cast<float>(i) * 0.24f;
+        LaserPath p;
+        p.closed = false;
+        p.addPoint({x, -0.75f, 0, 255, 255, 0});
+        p.addPoint({x,  0.75f, 0, 255, 255, 0});
+        lines.push_back(std::move(p));
+    }
+
+    const uint32_t budgets[] = {150u, 300u, 500u, 1500u};
+    const uint16_t dwells[] = {1u, 3u};
+
+    for (uint16_t dwell : dwells) {
+        for (uint32_t budget : budgets) {
+            LaserBridgeConfig cfg;
+            cfg.arm_laser = true;
+            cfg.point_spacing = 0.02f;
+            cfg.blank_dwell = dwell;
+            cfg.corner_dwell = 2;
+            cfg.maximum_points = budget;
+
+            LaserFrame frame;
+            GalvoOptimizer::optimizePaths(lines, cfg, frame);
+
+            CHECK(!frame.points.empty(), "Disconnected lines frame non-empty");
+            CHECK(frame.points.size() <= budget, "Point budget strictly enforced on disconnected lines");
+            CHECK(frame.points.front().isBlanked(), "Frame starts with blanked lead-in dwell");
+            CHECK(frame.points.back().isBlanked(), "Frame ends with blanked lead-out/wrap transit");
+
+            // Invariant 1: ZERO cursive bridges — no two consecutive LIT points may jump across lines!
+            bool any_cursive_bridge = false;
+            size_t lit_count = 0;
+            size_t first_lit_idx = frame.points.size();
+            size_t last_lit_idx = 0;
+            for (size_t i = 0; i < frame.points.size(); ++i) {
+                if (!frame.points[i].isBlanked()) {
+                    lit_count++;
+                    if (first_lit_idx == frame.points.size()) first_lit_idx = i;
+                    last_lit_idx = i;
+                    if (i > 0 && !frame.points[i - 1].isBlanked()) {
+                        if (std::fabs(frame.points[i].x - frame.points[i - 1].x) > 0.02f) {
+                            any_cursive_bridge = true;
+                        }
+                    }
+                }
+            }
+            CHECK(lit_count >= 16, "Disconnected lines preserve lit points");
+            CHECK(!any_cursive_bridge, "ZERO consecutive LIT points may bridge disconnected lines");
+
+            // Invariant 2: When budget wasn't forced into extreme fallback (budget >= 300),
+            // verify >= 2 exact blanked departure/arrival dwells on every lit-to-blank / blank-to-lit edge
+            // AND verify distance-scaled frame-wrap return transit steps toward first_lit_pt!
+            if (budget >= 300 && first_lit_idx < last_lit_idx) {
+                bool dep_arr_ok = true;
+                for (size_t i = 0; i + 2 < frame.points.size(); ++i) {
+                    // Departure edge: LIT -> BLANK
+                    if (!frame.points[i].isBlanked() && frame.points[i + 1].isBlanked()) {
+                        const auto& dep = frame.points[i];
+                        if (!frame.points[i + 2].isBlanked() ||
+                            frame.points[i + 1].distanceTo(dep) > 1e-4f ||
+                            frame.points[i + 2].distanceTo(dep) > 1e-4f) {
+                            dep_arr_ok = false;
+                        }
+                    }
+                    // Arrival edge: BLANK -> LIT
+                    if (i >= 1 && frame.points[i].isBlanked() && !frame.points[i + 1].isBlanked()) {
+                        const auto& arr = frame.points[i + 1];
+                        if (!frame.points[i - 1].isBlanked() ||
+                            frame.points[i].distanceTo(arr) > 1e-4f ||
+                            frame.points[i - 1].distanceTo(arr) > 1e-4f) {
+                            dep_arr_ok = false;
+                        }
+                    }
+                }
+                CHECK(dep_arr_ok, "Every contour jump has >=2 exact blanked departure & arrival dwell points");
+
+                const auto& first_lit = frame.points[first_lit_idx];
+                const auto& last_lit = frame.points[last_lit_idx];
+                const float wrap_dist = last_lit.distanceTo(first_lit);
+                if (wrap_dist > 0.2f) {
+                    const float end_to_start_dist = frame.points.back().distanceTo(first_lit);
+                    CHECK(end_to_start_dist < wrap_dist * 0.5f,
+                          "Frame-wrap blanked transit steps back toward first_frame_pt");
+                }
+            }
+        }
+    }
+
+    // 13B. Extreme overload fallback guard: 50 disconnected lines at maximum_points=80
+    {
+        std::vector<LaserPath> many_lines;
+        for (int i = 0; i < 50; ++i) {
+            const float x = -0.95f + static_cast<float>(i) * (1.90f / 49.0f);
+            LaserPath p;
+            p.closed = false;
+            p.addPoint({x, -0.5f, 255, 255, 255, 0});
+            p.addPoint({x,  0.5f, 255, 255, 255, 0});
+            many_lines.push_back(std::move(p));
+        }
+
+        LaserBridgeConfig cfg;
+        cfg.arm_laser = true;
+        cfg.point_spacing = 0.05f;
+        cfg.blank_dwell = 2;
+        cfg.maximum_points = 80;
+
+        LaserFrame frame;
+        GalvoOptimizer::optimizePaths(many_lines, cfg, frame);
+        CHECK(frame.points.size() <= 80u, "Extreme overload strictly respects maximum_points=80");
+        CHECK(frame.points.back().isBlanked(), "Extreme overload fallback ends blanked");
+
+        bool any_bridge = false;
+        for (size_t i = 1; i < frame.points.size(); ++i) {
+            if (!frame.points[i].isBlanked() && !frame.points[i - 1].isBlanked()) {
+                if (std::fabs(frame.points[i].x - frame.points[i - 1].x) > 0.01f) {
+                    any_bridge = true;
+                }
+            }
+        }
+        CHECK(!any_bridge, "Extreme overload fallback guard NEVER bridges two lit contours across blanking");
+    }
+
+    // 13C. BeyondNetAdapter UDP transport: kMaxUdpPoints == 4096 + blanking-safe >4096 fallback
+    CHECK(BeyondNetAdapter::kMaxUdpPoints == 4096u, "BeyondNetAdapter::kMaxUdpPoints raised to 4096");
+
+#ifdef _WIN32
+    WinsockSession wsa;
+    SOCKET rx_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    CHECK(rx_sock != INVALID_SOCKET, "Create loopback socket for UDP blanking regression");
+    u_long nb = 1;
+    ioctlsocket(rx_sock, FIONBIO, &nb);
+    int rcv_buf = 1024 * 1024;
+    setsockopt(rx_sock, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcv_buf), sizeof(rcv_buf));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    CHECK(bind(rx_sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0, "Bind loopback UDP port");
+    int alen = sizeof(addr);
+    getsockname(rx_sock, reinterpret_cast<sockaddr*>(&addr), &alen);
+    const uint16_t test_port = ntohs(addr.sin_port);
+
+    BeyondNetAdapter net;
+    CHECK(net.open("127.0.0.1", test_port), "Open BeyondNetAdapter for blanking regression");
+
+    auto recvDatagram = [&](std::vector<uint8_t>& buf) -> int {
+        for (int t = 0; t < 30; ++t) {
+            sockaddr_in from{};
+            int flen = sizeof(from);
+            int n = recvfrom(rx_sock, reinterpret_cast<char*>(buf.data()), static_cast<int>(buf.size()),
+                             0, reinterpret_cast<sockaddr*>(&from), &flen);
+            if (n > 0) return n;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return -1;
+    };
+
+    std::vector<uint8_t> rx_buf(65536);
+
+    // Sub-test 1: 3000-point frame (< 4096) arrives lossless without any downsampling
+    {
+        LaserFrame f3k;
+        f3k.armed = true;
+        f3k.frame_index = 101;
+        f3k.timestamp_us = monotonicNowUs();
+        f3k.points.reserve(3000);
+        for (int i = 0; i < 3000; ++i) {
+            const bool is_gap = ((i % 300) == 299);
+            const float x = -0.8f + static_cast<float>(i / 300) * 0.18f;
+            const float y = -0.5f + static_cast<float>(i % 300) / 300.0f;
+            f3k.points.push_back({x, y, is_gap ? uint8_t(0) : uint8_t(255), 0, 0,
+                                  is_gap ? uint8_t(POINT_BLANKED) : uint8_t(0)});
+        }
+        CHECK(net.sendFrame(f3k), "Send 3000-point frame over UDP (within 4096 cap)");
+        const int n = recvDatagram(rx_buf);
+        CHECK(n == static_cast<int>(sizeof(LaserPacketHeader) + 3000 * sizeof(PangolinWirePoint)),
+              "3000-point UDP datagram received lossless without downsampling");
+    }
+
+    // Sub-test 2: 5000-point frame (> 4096 fallback) with 1-point blanked gaps between 10 clusters
+    {
+        LaserFrame f5k;
+        f5k.armed = true;
+        f5k.frame_index = 102;
+        f5k.timestamp_us = monotonicNowUs();
+        f5k.points.reserve(5000);
+        for (int c = 0; c < 10; ++c) {
+            const float x = -0.9f + static_cast<float>(c) * 0.20f;
+            for (int j = 0; j < 499; ++j) {
+                const float y = -0.6f + static_cast<float>(j) * (1.2f / 498.0f);
+                f5k.points.push_back({x, y, 0, 255, 180, 0});
+            }
+            // Single blanked separator point between clusters
+            f5k.points.push_back({x, 0.6f, 0, 0, 0, POINT_BLANKED});
+        }
+        CHECK(net.sendFrame(f5k), "Send 5000-point frame triggering UDP blanking-safe fallback");
+        const int n = recvDatagram(rx_buf);
+        CHECK(n == static_cast<int>(sizeof(LaserPacketHeader) + 4096 * sizeof(PangolinWirePoint)),
+              "5000-point UDP fallback emits 4096 wire points");
+        if (n == static_cast<int>(sizeof(LaserPacketHeader) + 4096 * sizeof(PangolinWirePoint))) {
+            const auto* wpts = reinterpret_cast<const PangolinWirePoint*>(rx_buf.data() + sizeof(LaserPacketHeader));
+            bool udp_bridge = false;
+            for (size_t i = 1; i < 4096; ++i) {
+                const bool prev_lit = (wpts[i - 1].flags & WIRE_PT_LIT) != 0;
+                const bool cur_lit = (wpts[i].flags & WIRE_PT_LIT) != 0;
+                if (prev_lit && cur_lit) {
+                    const float dx = std::fabs(static_cast<float>(wpts[i].x - wpts[i - 1].x) / 32767.0f);
+                    if (dx > 0.05f) udp_bridge = true;
+                }
+            }
+            CHECK(!udp_bridge, "UDP >4096 fallback sampling NEVER bridges disconnected clusters with a lit line");
+        }
+    }
+
+    net.close();
+    closesocket(rx_sock);
+#endif
+
+    endStage("0 cursive bridges across budgets 80..1500, frame-wrap transit & UDP 4096/5000 safe");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1697,7 +1928,7 @@ int main(int argc, char** argv) {
     Logger::instance().setConsoleOutputEnabled(false);
 
     std::cout << "====================================================================\n";
-    std::cout << "  LaserBridge Pro Automated Verification & QA Test Suite (12 Stages)\n";
+    std::cout << "  LaserBridge Pro Automated Verification & QA Test Suite (13 Stages)\n";
     std::cout << "====================================================================\n\n";
 
     test1_ImageConditioningAndMaskExtraction();
@@ -1712,6 +1943,7 @@ int main(int argc, char** argv) {
     test10_BeyondSdkIntegrationProbe();
     test11_FfglDllExportAndParameterAudit();
     test12_SoakConcurrencyAndMemoryStability();
+    test13_CursiveBlankingAndFrameWrapRegression();
 
     std::cout << "\n====================================================================\n";
     std::cout << "  SUMMARY: Stages " << g_metrics.stages_passed << "/"

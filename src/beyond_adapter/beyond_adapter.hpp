@@ -175,7 +175,7 @@ private:
 // ============================================================================
 class BeyondNetAdapter : public IBeyondAdapter {
 public:
-    static constexpr size_t kMaxUdpPoints = 2048; // 64 + 2048*8 = 16,448 B per UDP datagram
+    static constexpr size_t kMaxUdpPoints = MAX_POINTS_PER_PACKET; // 64 + 4096*8 = 32,832 B (< 65,507 B UDP cap)
 
     BeyondNetAdapter()
 #ifdef _WIN32
@@ -275,11 +275,30 @@ public:
                 encodePoint(frame.points[i], wire_pts[i]);
             }
         } else {
-            // Preserve overall frame geometry when exceeding single-datagram cap
+            // Blanking-safe fallback when exceeding single-datagram cap:
+            // If ANY skipped point between prev_idx + 1 and idx was blanked, force blanking
+            // so UDP downsampling can never bridge disconnected contours with a lit line.
             const double stride = static_cast<double>(src_count - 1) / static_cast<double>(count - 1);
+            size_t prev_idx = 0;
             for (size_t i = 0; i < count; ++i) {
                 size_t idx = std::min<size_t>(static_cast<size_t>(std::llround(i * stride)), src_count - 1);
+                bool span_blanked = false;
+                if (i > 0) {
+                    const size_t scan_start = std::min(prev_idx + 1, idx);
+                    for (size_t k = scan_start; k <= idx; ++k) {
+                        const auto& sp = frame.points[k];
+                        if (sp.isBlanked() || (sp.r == 0 && sp.g == 0 && sp.b == 0)) {
+                            span_blanked = true;
+                            break;
+                        }
+                    }
+                }
                 encodePoint(frame.points[idx], wire_pts[i]);
+                if (span_blanked) {
+                    wire_pts[i].r = wire_pts[i].g = wire_pts[i].b = 0;
+                    wire_pts[i].flags = 0; // Clear WIRE_PT_LIT so transition stays blanked
+                }
+                prev_idx = idx;
             }
         }
 
@@ -806,8 +825,8 @@ public:
             dst.focus = 0;
             dst.status = 0;
             dst.zero = 0;
-            if (pt.isBlanked()) {
-                dst.color = 0;
+            if (pt.isBlanked() || (pt.r == 0 && pt.g == 0 && pt.b == 0)) {
+                dst.color = 0; // Documented BEYOND TSdkImagePoint blanking (Color=0, Status=0)
             } else {
                 dst.color = static_cast<int32_t>(
                     static_cast<uint32_t>(pt.r) |
